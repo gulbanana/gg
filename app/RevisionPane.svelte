@@ -1,7 +1,14 @@
 <script lang="ts">
     import type { RevsResult } from "./messages/RevsResult";
     import { get } from "svelte/store";
-    import { ignoreToggled, changeSelectEvent, descriptionDraft, dragOverWidget } from "./stores";
+    import {
+        ignoreToggled,
+        changeSelectEvent,
+        descriptionDraft,
+        dragOverWidget,
+        descriptionHeights,
+        repoConfigEvent,
+    } from "./stores";
     import ChangeObject from "./objects/ChangeObject.svelte";
     import HunkObject from "./objects/HunkObject.svelte";
     import RevisionObject from "./objects/RevisionObject.svelte";
@@ -56,6 +63,36 @@
     let resetAuthor = false;
     function updateDescription() {
         mutator.onDescribe(editableDescription, resetAuthor);
+    }
+
+    $: repoPath = $repoConfigEvent.type === "Workspace" ? $repoConfigEvent.absolute_path : "";
+
+    function persistHeight(node: HTMLTextAreaElement, currentRepo: string) {
+        let repo = currentRepo;
+        if (repo && $descriptionHeights[repo]) {
+            node.style.height = $descriptionHeights[repo];
+        }
+
+        let observer = new ResizeObserver(() => {
+            if (node.style.height && repo) {
+                descriptionHeights.update((h) => {
+                    h[repo] = node.style.height;
+                    return h;
+                });
+            }
+        });
+
+        observer.observe(node);
+
+        return {
+            update(newRepo: string) {
+                repo = newRepo;
+                node.style.height = (repo && $descriptionHeights[repo]) || "";
+            },
+            destroy() {
+                observer.disconnect();
+            }
+        };
     }
 
     // grouped authors for range mode
@@ -203,6 +240,7 @@
                 spellcheck="false"
                 disabled={newestImmutable}
                 bind:value={editableDescription}
+                use:persistHeight={repoPath}
                 on:dragenter={dragOverWidget}
                 on:dragover={dragOverWidget}
                 on:keydown={(ev) => {
@@ -357,7 +395,9 @@
     .description {
         resize: vertical;
         min-height: 90px;
+        max-height: 60%;
         overflow: auto;
+        flex-shrink: 0;
     }
 
     .description-list {
