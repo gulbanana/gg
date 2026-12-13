@@ -102,7 +102,7 @@ uuid = { version = "1", features = ["v4"] }
 
 # deps shared with tauri to work around wayland issues
 [target."cfg(target_os = \"linux\")".dependencies]
-gtk = "0.18"
+gtk = "0.19"
 
 # not linux, see open_forwarded_launch()
 [target."cfg(any(target_os = \"macos\", windows))".dependencies]
