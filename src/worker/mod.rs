@@ -271,16 +271,13 @@ impl WorkerSession {
                     cli_util::start_repo_transaction(&repo, workspace.workspace_name(), &[]);
                 let mut fetcher =
                     GitFetch::new(tx.repo_mut(), subprocess_options, &import_options)?;
-                let refspecs = git::expand_fetch_refspecs(
-                    remote_name,
-                    GitFetchRefExpression {
-                        bookmark: StringExpression::all(),
-                        tag: tag_expr,
-                    },
-                )?;
+                let ref_expr = GitFetchRefExpression {
+                    bookmark: StringExpression::all(),
+                    tag: tag_expr,
+                };
 
                 fetcher
-                    .fetch(remote_name, refspecs, cb, None)
+                    .fetch(remote_name, &ref_expr, cb, None)
                     .context("Failed to fetch from remote")?;
 
                 pollster::block_on(fetcher.import_refs()).context("Failed to import refs")?;

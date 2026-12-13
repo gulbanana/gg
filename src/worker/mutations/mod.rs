@@ -257,13 +257,10 @@ impl Mutation for GitFetch {
                     .unwrap_or_else(StringExpression::all),
                 ),
             };
-            let refspecs = git::expand_fetch_refspecs(
-                RemoteName::new(remote_name),
-                GitFetchRefExpression {
-                    bookmark: bookmark_expr,
-                    tag: tag_expr,
-                },
-            )?;
+            let ref_expr = GitFetchRefExpression {
+                bookmark: bookmark_expr,
+                tag: tag_expr,
+            };
 
             let result = auth_ctx.with_callbacks(
                 Some(progress_sender.clone()),
@@ -276,7 +273,7 @@ impl Mutation for GitFetch {
                         git::GitFetch::new(tx.repo_mut(), subprocess_options, &import_options)?;
 
                     fetcher
-                        .fetch(RemoteName::new(remote_name), refspecs, cb, None)
+                        .fetch(RemoteName::new(remote_name), &ref_expr, cb, None)
                         .context("failed to fetch")?;
 
                     pollster::block_on(fetcher.import_refs()).context("failed to import refs")?;
