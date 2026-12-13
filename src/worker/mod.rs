@@ -32,7 +32,7 @@ use anyhow::{Context, Error, Result, anyhow};
 use jj_cli::{cli_util, git_util::load_git_import_options, revset_util, ui::Ui};
 use jj_lib::default_backend_factories;
 use jj_lib::git::{self, GitFetch, GitFetchRefExpression, GitSettings};
-use jj_lib::ref_name::{RefNameBuf, RemoteName, RemoteNameBuf, RemoteRefSymbol};
+use jj_lib::ref_name::{RefNameBuf, RemoteName, RemoteNameBuf, RemoteRefSymbol, WorkspaceName};
 use jj_lib::repo::Repo;
 use jj_lib::settings::UserSettings;
 use jj_lib::str_util::StringExpression;
@@ -175,12 +175,30 @@ impl WorkerSession {
         let (workspace, _) = if colocated {
             let git_path = location.join(".git");
             if git_path.exists() {
-                Workspace::init_external_git(&settings, &canonical_location, &git_path).await? // existing .git/, create .jj
+                Workspace::init_external_git(
+                    &settings,
+                    &canonical_location,
+                    WorkspaceName::DEFAULT,
+                    &git_path,
+                )
+                .await? // existing .git/, create .jj
             } else {
-                Workspace::init_colocated_git(&settings, &canonical_location, object_hash).await? // create .git/ and .jj/
+                Workspace::init_colocated_git(
+                    &settings,
+                    &canonical_location,
+                    WorkspaceName::DEFAULT,
+                    object_hash,
+                )
+                .await? // create .git/ and .jj/
             }
         } else {
-            Workspace::init_internal_git(&settings, &canonical_location, object_hash).await? // create .jj/ with a .git/ inside it
+            Workspace::init_internal_git(
+                &settings,
+                &canonical_location,
+                WorkspaceName::DEFAULT,
+                object_hash,
+            )
+            .await? // create .jj/ with a .git/ inside it
         };
         gui_util::maybe_add_gitignore(&workspace)?;
 
@@ -221,9 +239,21 @@ impl WorkerSession {
 
         // init empty
         let (workspace, repo) = if colocated {
-            Workspace::init_colocated_git(&settings, &canonical_location, object_hash).await?
+            Workspace::init_colocated_git(
+                &settings,
+                &canonical_location,
+                WorkspaceName::DEFAULT,
+                object_hash,
+            )
+            .await?
         } else {
-            Workspace::init_internal_git(&settings, &canonical_location, object_hash).await?
+            Workspace::init_internal_git(
+                &settings,
+                &canonical_location,
+                WorkspaceName::DEFAULT,
+                object_hash,
+            )
+            .await?
         };
         gui_util::maybe_add_gitignore(&workspace)?;
 
@@ -248,7 +278,10 @@ impl WorkerSession {
             &default_backend_factories::default_backend_factories(),
             &default_backend_factories::default_working_copy_factories(),
         )?;
-        let repo = workspace.repo_loader().load_at_head().await?;
+        let repo = workspace
+            .repo_loader()
+            .load_at_head(Some(workspace.workspace_name()))
+            .await?;
 
         // fetch from origin, including all tags
         let mut auth_ctx = AuthContext::new(None);
@@ -323,7 +356,10 @@ impl WorkerSession {
                 &default_backend_factories::default_backend_factories(),
                 &default_backend_factories::default_working_copy_factories(),
             )?;
-            let repo = workspace.repo_loader().load_at_head().await?;
+            let repo = workspace
+                .repo_loader()
+                .load_at_head(Some(workspace.workspace_name()))
+                .await?;
 
             let commit = repo.store().get_commit(&wc_id)?;
             workspace

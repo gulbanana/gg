@@ -20,6 +20,7 @@ use jj_lib::{
     backend::{CommitId, TreeValue},
     conflicts::{self, ConflictMarkerStyle, ConflictMaterializeOptions, MaterializedTreeValue},
     files::FileMergeHunkLevel,
+    files::MergeOptions,
     git::{
         self, GitFetchRefExpression, GitPushOptions, GitPushRefTargets, GitSettings,
         GitSubprocessOptions, REMOTE_NAME_FOR_LOCAL_GIT_REPO,
@@ -39,7 +40,6 @@ use jj_lib::{
     store::Store,
     str_util::StringExpression,
     transaction::Transaction,
-    tree_merge::MergeOptions,
 };
 use pollster::FutureExt as _;
 

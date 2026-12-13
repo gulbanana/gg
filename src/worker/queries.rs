@@ -18,6 +18,7 @@ use jj_lib::{
     },
     diff_presentation::LineCompareMode,
     files::FileMergeHunkLevel,
+    files::MergeOptions,
     graph::{GraphEdgeType, GraphNode, TopoGroupedGraph},
     matchers::EverythingMatcher,
     merge::{Diff, SameChange},
@@ -27,7 +28,6 @@ use jj_lib::{
     repo_path::RepoPath,
     revset::{Revset, RevsetContainingFn, RevsetEvaluationError},
     rewrite,
-    tree_merge::MergeOptions,
 };
 use pollster::FutureExt as _;
 
@@ -366,7 +366,7 @@ pub async fn query_revisions(ws: &WorkspaceSession<'_>, set: RevSet) -> Result<R
 
     // compute combined changes: diff from parents to final
     let mut changes = Vec::new();
-    let tree_diff = parent_tree.diff_stream(&final_tree, &EverythingMatcher);
+    let tree_diff = parent_tree.diff(&final_tree, &EverythingMatcher);
     let conflict_labels = Diff::new(parent_tree.labels(), final_tree.labels());
     format_tree_changes(ws, &mut changes, tree_diff, conflict_labels).await?;
 

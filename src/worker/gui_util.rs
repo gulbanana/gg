@@ -52,8 +52,10 @@ use jj_lib::{
     transaction::Transaction,
     ui_path::RepoPathUiConverter,
     view::View,
-    working_copy::{CheckoutStats, SnapshotOptions, WorkingCopyFreshness},
-    workspace::{DefaultWorkspaceLoaderFactory, Workspace, WorkspaceLoaderFactory},
+    working_copy::{CheckoutStats, SnapshotOptions},
+    workspace::{
+        DefaultWorkspaceLoaderFactory, WorkingCopyFreshness, Workspace, WorkspaceLoaderFactory,
+    },
 };
 use pollster::FutureExt as _;
 use thiserror::Error;
@@ -221,6 +223,7 @@ impl WorkspaceSession<'_> {
             &self.operation.repo,
             &*default_backend_factories::default_working_copy_factory(),
             workspace_name.clone(),
+            Some(self.name()),
         )
         .await?;
 
@@ -239,7 +242,13 @@ impl WorkspaceSession<'_> {
             .await?;
 
         if colocate {
-            git::reset_head(tx.repo_mut(), &workspace_name, &path, &new_wc_commit).await?;
+            git::reset_head(
+                tx.repo_mut(),
+                &workspace_name,
+                &path,
+                (None, &new_wc_commit),
+            )
+            .await?;
         }
 
         self.finish_transaction(
@@ -1066,7 +1075,7 @@ impl WorkspaceSession<'_> {
                     tx.repo_mut(),
                     self.workspace.workspace_name(),
                     self.workspace.workspace_root(),
-                    wc_commit,
+                    (maybe_old_wc_commit.as_ref(), wc_commit),
                 )
                 .await?;
             }
