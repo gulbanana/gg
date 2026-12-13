@@ -41,5 +41,3 @@ signCommand = "trusted-signing-cli -e https://wus2.codesigning.azure.net/ -a agi
 [bundle.windows.wix]
 fragmentPaths = ["res/path-fragment.wxs"]
 componentRefs = ["PathEntry"]
-
-[plugins]
