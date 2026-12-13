@@ -189,7 +189,7 @@ GUI mode uses several Tauri plugins:
 
 | Plugin | Purpose |
 |--------|---------|
-| `tauri-plugin-shell` | Open URLs, spawn processes |
+| `tauri-plugin-single-instance` | Forward launches to the running instance (macOS and Windows only) |
 | `tauri-plugin-dialog` | Native file/folder picker dialogs |
 | `tauri-plugin-window-state` | Persist window size/position |
 | `tauri-plugin-log` | Structured logging with level control |

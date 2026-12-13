@@ -267,7 +267,6 @@ pub fn run_gui(options: super::RunOptions) -> Result<()> {
     let app = app.plugin(tauri_plugin_single_instance::init(open_forwarded_launch));
 
     let app = app
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_window_state::Builder::default()
