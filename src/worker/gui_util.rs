@@ -15,10 +15,13 @@ use chrono::TimeZone;
 use futures_util::TryStreamExt;
 use itertools::Itertools;
 use jj_cli::{
-    cli_util::{self, default_ignored_remote_name, short_operation_hash},
-    git_util::{is_colocated_git_workspace, load_git_import_options},
-    revset_util,
+    cli_util::{self, short_operation_hash},
+    git_util::load_git_import_options,
     ui::Ui,
+};
+use jj_frontend::{
+    git_util::is_colocated_git_workspace,
+    revset_util::{self, default_ignored_remote_name},
 };
 use jj_lib::{
     backend::{BackendError, ChangeId, CommitId},
@@ -157,8 +160,7 @@ impl WorkerSession {
             true
         };
 
-        let is_colocated =
-            is_colocated_git_workspace(&workspace).map_err(|e| Error::new(e.error))?;
+        let is_colocated = is_colocated_git_workspace(&workspace)?;
 
         Ok(WorkspaceSession {
             session: self,
@@ -1465,7 +1467,7 @@ impl OperationData {
 
 /// jj-cli has this, but it needs a `WorkspaceCommandHelper`
 pub(crate) fn maybe_add_gitignore(workspace: &Workspace) -> Result<()> {
-    if is_colocated_git_workspace(workspace).map_err(|e| Error::new(e.error))? {
+    if is_colocated_git_workspace(workspace)? {
         let gitignore_path = workspace.workspace_root().join(".jj").join(".gitignore");
         std::fs::write(&gitignore_path, "/*\n")
             .with_context(|| format!("Failed to write {}", gitignore_path.display()))?;
