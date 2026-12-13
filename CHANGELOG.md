@@ -1,5 +1,8 @@
 # GG Changelog
 
+## [Unreleased]
+This release is based on Jujutsu 0.48.
+
 ## [0.46.0](releases/tag/v0.46.0)
 This release is based on Jujutsu 0.46.
 

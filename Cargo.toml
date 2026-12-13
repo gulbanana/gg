@@ -54,8 +54,9 @@ tauri-plugin-dialog = "2.0.0"
 tauri-plugin-window-state = "2.0.0"
 tauri-plugin-log = "2.0.0"
 
-jj-lib = { version = "0.46.0", features = ["watchman"] }
-jj-cli = "0.46.0"
+jj-lib = { version = "0.48.0", features = ["watchman"] }
+jj-cli = "0.48.0"
+jj-frontend = { version = "0.48.0", features = ["git"] }
 
 # deps shared with JJ, which we try to keep on the same version
 clap = { version = "4.6.1", features = [
@@ -68,9 +69,9 @@ etcetera = "0.11.0"
 dunce = "1.0.5"
 itertools = "0.15"
 indexmap = "2.14"
-gix = { version = "0.88.0", default-features = false, features = [
+gix = { version = "0.90.0", default-features = false, features = [
     "index",
-    "max-performance-safe",
+    "max-performance",
     "blob-diff",
 ] }
 async-trait = "0.1.89"
@@ -81,11 +82,10 @@ tempfile = "3.27"
 tokio = { version = "1.52.3", features = ["io-util"] }
 toml_edit = { version = "0.25.12", features = ["serde"] }
 thiserror = "2.0.18"
-
-# deps used by JJ but with different features
-chrono = { version = "0.4.44", features = ["serde"] }
+jiff = "1.0.3"
 
 # extra deps not used by JJ
+chrono = { version = "0.4.44", features = ["serde"] }
 anyhow = "1.0.100"
 log = "0.4"
 # "io" for the futures AsyncRead traits jj-lib now uses instead of tokio's
