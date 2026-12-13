@@ -9,7 +9,9 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use tauri_plugin_http::reqwest;
+use http_body_util::{BodyExt, Empty};
+use hyper_util::client::legacy::{Client, connect::HttpConnector};
+use hyper_util::rt::TokioExecutor;
 use tauri_utils::mime_type::MimeType;
 use tokio::sync::{broadcast, oneshot};
 use tokio::task::JoinHandle;
@@ -22,7 +24,7 @@ const TAURI_DEV: bool = cfg!(not(feature = "custom-protocol"));
 #[derive(Clone)]
 pub struct AppState {
     context: Arc<tauri::Context<tauri::Wry>>,
-    http_client: reqwest::Client,
+    http_client: Client<HttpConnector, Empty<Bytes>>,
     pub worker_tx: Sender<SessionEvent>,
     pub progress_tx: broadcast::Sender<SseEvent>,
     shutdown_tx: Arc<Mutex<Option<oneshot::Sender<()>>>>,
@@ -42,7 +44,7 @@ impl AppState {
     ) -> Self {
         Self {
             context: Arc::new(context),
-            http_client: reqwest::Client::new(),
+            http_client: Client::builder(TokioExecutor::new()).build_http(),
             worker_tx,
             progress_tx,
             shutdown_tx: Arc::new(Mutex::new(Some(shutdown_tx))),
@@ -64,17 +66,17 @@ impl AppState {
     async fn load_proxy(&self, path_and_query: &str) -> Result<Asset, StatusCode> {
         log::debug!("load proxy asset: {}", path_and_query);
 
-        let dev_url = format!("http://localhost:6973{}", path_and_query);
+        let dev_url = format!("http://localhost:6973{}", path_and_query)
+            .parse()
+            .map_err(|_| StatusCode::BAD_REQUEST)?;
         let resp = self
             .http_client
-            .get(&dev_url)
-            .send()
+            .get(dev_url)
             .await
             .map_err(|_| StatusCode::BAD_GATEWAY)?;
 
         if !resp.status().is_success() {
-            return Err(StatusCode::from_u16(resp.status().as_u16())
-                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR));
+            return Err(resp.status());
         }
 
         let mime_type = resp
@@ -84,7 +86,12 @@ impl AppState {
             .unwrap_or("application/octet-stream")
             .to_string();
 
-        let data = resp.bytes().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+        let data = resp
+            .into_body()
+            .collect()
+            .await
+            .map_err(|_| StatusCode::BAD_GATEWAY)?
+            .to_bytes();
 
         Ok(Asset { mime_type, data })
     }
