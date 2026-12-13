@@ -11,7 +11,7 @@ jobs:
     env:
         RUST_BACKTRACE: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # v1.6.2+ can silently fail to install and then cache the empty result (awalsh128/cache-apt-pkgs-action#218)
       - uses: awalsh128/cache-apt-pkgs-action@v1.6.1
@@ -20,9 +20,9 @@ jobs:
           version: 1.1
 
       # build frontend, required for backend build 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-            node-version: '20'
+            node-version: '24'
             cache: 'npm'
       
       - run: npm ci
