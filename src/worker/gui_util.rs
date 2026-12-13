@@ -11,9 +11,9 @@ use std::{
 };
 
 use anyhow::{Context, Error, Result, anyhow};
-use chrono::TimeZone;
 use futures_util::TryStreamExt;
 use itertools::Itertools;
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use jj_cli::{
     cli_util::{self, short_operation_hash},
     git_util::load_git_import_options,
@@ -1350,17 +1350,17 @@ impl WorkspaceData {
             workspace_name: name,
         };
         let now = if let Some(timestamp) = self.workspace_settings.commit_timestamp() {
-            chrono::Local
-                .timestamp_millis_opt(timestamp.timestamp.0)
+            Timestamp::from_millisecond(timestamp.timestamp.0)
                 .unwrap()
+                .to_zoned_datetime(TimeZone::system())
         } else {
-            chrono::Local::now()
+            ZonedDateTime::now()
         };
         RevsetParseContext {
             aliases_map: &self.aliases_map,
             local_variables: HashMap::new(),
             user_email: self.workspace_settings.user_email(),
-            date_pattern_context: now.into(),
+            current_time: now,
             default_ignored_remote: default_ignored_remote_name(store),
             fileset_aliases_map: &self.fileset_aliases_map,
             extensions: &self.extensions,

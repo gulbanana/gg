@@ -82,16 +82,15 @@ tempfile = "3.27"
 tokio = { version = "1.52.3", features = ["io-util"] }
 toml_edit = { version = "0.25.12", features = ["serde"] }
 thiserror = "2.0.18"
-jiff = "1.0.3"
+jiff = { version = "1.0.3", features = ["serde"] }
 
 # extra deps not used by JJ
-chrono = { version = "0.4.44", features = ["serde"] }
 anyhow = "1.0.100"
 log = "0.4"
 # "io" for the futures AsyncRead traits jj-lib now uses instead of tokio's
 futures-util = { version = "0.3.31", features = ["io"] }
 humantime = "2"
-ts-rs = { version = "7.1.1", features = ["chrono-impl"], optional = true }
+ts-rs = { version = "7.1.1", optional = true }
 axum = "0.8.8"
 # client for the dev-mode asset proxy. cargo can't gate a dep on custom-protocol being *off*, but hyper is already built for axum
 hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"] }

@@ -12,8 +12,8 @@ pub mod queries;
 use std::{collections::HashMap, path::Path};
 
 use anyhow::{Result, anyhow};
-use chrono::{DateTime, FixedOffset, Local, TimeZone, Utc, offset::LocalResult};
-use jj_lib::backend::{Signature, Timestamp};
+use jiff::Timestamp;
+use jj_lib::backend::Signature;
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "ts-rs")]
 use ts_rs::TS;
@@ -177,7 +177,9 @@ impl RevSet {
 pub struct RevAuthor {
     pub email: String,
     pub name: String,
-    pub timestamp: chrono::DateTime<Local>,
+    // serialized as UTC rfc 3339; Zoned's [tz] annotation would break the frontend's Date parsing
+    #[cfg_attr(feature = "ts-rs", ts(type = "string"))]
+    pub timestamp: Timestamp,
 }
 
 impl TryFrom<&Signature> for RevAuthor {
@@ -187,7 +189,7 @@ impl TryFrom<&Signature> for RevAuthor {
         Ok(RevAuthor {
             name: value.name.clone(),
             email: value.email.clone(),
-            timestamp: format_timestamp(&value.timestamp)?.with_timezone(&Local),
+            timestamp: Timestamp::from_millisecond(value.timestamp.timestamp.0)?,
         })
     }
 }
@@ -373,24 +375,4 @@ impl From<&str> for InputField {
 pub enum ProgressEvent {
     Progress { overall_percent: u32 },
     Message { text: String },
-}
-
-// similar to time_util::datetime_from_timestamp, which is not pub
-fn format_timestamp(context: &Timestamp) -> Result<DateTime<FixedOffset>> {
-    let utc = match Utc.timestamp_opt(
-        context.timestamp.0.div_euclid(1000),
-        (context.timestamp.0.rem_euclid(1000)) as u32 * 1000000,
-    ) {
-        LocalResult::None => {
-            return Err(anyhow!("no UTC instant exists for timestamp"));
-        }
-        LocalResult::Single(x) => x,
-        LocalResult::Ambiguous(y, _z) => y,
-    };
-
-    let tz = FixedOffset::east_opt(context.tz_offset * 60)
-        .or_else(|| FixedOffset::east_opt(0))
-        .ok_or(anyhow!("timezone offset out of bounds"))?;
-
-    Ok(utc.with_timezone(&tz))
 }
