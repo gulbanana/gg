@@ -8,12 +8,7 @@ use std::{
 
 use anyhow::Result;
 use jj_lib::{
-    backend::CommitId,
-    config::{ConfigLayer, ConfigSource},
-    git,
-    object_id::ObjectId as _,
-    op_store::RefTarget,
-    ref_name::RefName,
+    backend::CommitId, git, object_id::ObjectId as _, op_store::RefTarget, ref_name::RefName,
     repo::Repo as _,
 };
 use tempfile::{TempDir, tempdir};
@@ -141,12 +136,7 @@ async fn add_workspace_respects_colocate_setting() -> Result<()> {
 
     let mut session = WorkerSession::default();
     let mut ws = session.load_workspace(repo.path()).await?;
-    let mut config = ws.data.workspace_settings.config().clone();
-    config.add_layer(ConfigLayer::parse(
-        ConfigSource::CommandArg,
-        "git.colocate = false",
-    )?);
-    ws.data.workspace_settings = ws.data.workspace_settings.with_new_config(config)?;
+    ws.override_config("git.colocate = false").await?;
 
     ws.add_workspace("second".to_owned(), second_path.clone())
         .await?;

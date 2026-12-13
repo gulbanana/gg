@@ -73,9 +73,9 @@ impl Mutation for ExternalDiff {
         let to_tree = commit.tree();
 
         let tool_args: jj_cli::config::CommandNameAndArgs =
-            ws.data.workspace_settings.get("ui.diff-formatter")?;
+            ws.settings().get("ui.diff-formatter")?;
         let tool = if let Some(name) = tool_args.as_str() {
-            merge_tools::get_external_tool_config(&ws.data.workspace_settings, name)?
+            merge_tools::get_external_tool_config(ws.settings(), name)?
                 .unwrap_or_else(|| ExternalMergeTool::with_program(name))
         } else {
             ExternalMergeTool::with_diff_args(&tool_args)
@@ -159,8 +159,8 @@ impl Mutation for ExternalResolve {
         let ui = Ui::null();
         let merge_editor = MergeEditor::from_settings(
             &ui,
-            &ws.data.workspace_settings,
-            ws.data.path_converter.clone(),
+            ws.settings(),
+            ws.env().path_converter().clone(),
             ConflictMarkerStyle::Git,
         )
         .context("failed to load merge editor config")?;
@@ -235,8 +235,8 @@ impl Mutation for GitFetch {
         // accumulate input requirements
         let mut auth_ctx = AuthContext::new(self.input);
         let progress_sender = ws.sink();
-        let git_settings = GitSettings::from_settings(&ws.data.workspace_settings)?;
-        let remote_settings = ws.data.workspace_settings.remote_settings()?;
+        let git_settings = GitSettings::from_settings(ws.settings())?;
+        let remote_settings = ws.settings().remote_settings()?;
         let import_options = load_git_import_options(&Ui::null(), &git_settings, &remote_settings)
             .map_err(|e| Error::new(e.error))?;
 
@@ -495,7 +495,7 @@ impl Mutation for GitPush {
         // accumulate input requirements
         let mut auth_ctx = AuthContext::new(self.input);
         let event_sink = ws.sink();
-        let subprocess_options = GitSubprocessOptions::from_settings(&ws.data.workspace_settings)?;
+        let subprocess_options = GitSubprocessOptions::from_settings(ws.settings())?;
 
         // push to each remote
         for (remote_name, branch_updates) in remote_bookmark_updates.into_iter() {
@@ -1345,6 +1345,11 @@ auto-track = "glob:*.txt"
                 .get_wc_commit_id(WorkspaceName::new("renamed"))
                 .is_some()
         );
+
+        // `@` is resolved against the workspace name, so it has to follow the rename
+        let wc = ws.resolve_multiple(ws.evaluate_revset_str("@")?)?;
+        assert_eq!(wc.len(), 1);
+        assert_eq!(wc[0].id(), ws.wc_id());
 
         Ok(())
     }

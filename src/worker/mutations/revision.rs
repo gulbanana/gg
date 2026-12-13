@@ -362,8 +362,8 @@ impl Mutation for DescribeRevision {
         }
 
         if self.reset_author {
-            let missing_name = ws.data.workspace_settings.user_name().is_empty();
-            let missing_email = ws.data.workspace_settings.user_email().is_empty();
+            let missing_name = ws.settings().user_name().is_empty();
+            let missing_email = ws.settings().user_email().is_empty();
             if missing_name || missing_email {
                 let field = match (missing_name, missing_email) {
                     (true, true) => "Name and email not configured.",
@@ -658,11 +658,7 @@ mod tests {
     use anyhow::Result;
     use assert_matches::assert_matches;
     use futures_util::AsyncReadExt;
-    use jj_lib::{
-        config::{ConfigLayer, ConfigSource},
-        repo::Repo,
-        settings::UserSettings,
-    };
+    use jj_lib::repo::Repo;
 
     #[tokio::test]
     async fn abandon_revisions() -> Result<()> {
@@ -986,15 +982,8 @@ mod tests {
         let mut session = WorkerSession::default();
         let mut ws = session.load_workspace(repo.path()).await?;
 
-        let mut config = ws.data.workspace_settings.config().clone();
-        config.add_layer(
-            ConfigLayer::parse(
-                ConfigSource::CommandArg,
-                "user.name = \"\"\nuser.email = \"test@example.com\"",
-            )
-            .unwrap(),
-        );
-        ws.data.workspace_settings = UserSettings::from_config_and_home_dir(config, None).unwrap();
+        ws.override_config("user.name = \"\"\nuser.email = \"test@example.com\"")
+            .await?;
 
         let result = DescribeRevision {
             id: revs::working_copy(),
@@ -1016,15 +1005,8 @@ mod tests {
         let mut session = WorkerSession::default();
         let mut ws = session.load_workspace(repo.path()).await?;
 
-        let mut config = ws.data.workspace_settings.config().clone();
-        config.add_layer(
-            ConfigLayer::parse(
-                ConfigSource::CommandArg,
-                "user.name = \"Test User\"\nuser.email = \"\"",
-            )
-            .unwrap(),
-        );
-        ws.data.workspace_settings = UserSettings::from_config_and_home_dir(config, None).unwrap();
+        ws.override_config("user.name = \"Test User\"\nuser.email = \"\"")
+            .await?;
 
         let result = DescribeRevision {
             id: revs::working_copy(),
@@ -1046,15 +1028,8 @@ mod tests {
         let mut session = WorkerSession::default();
         let mut ws = session.load_workspace(repo.path()).await?;
 
-        let mut config = ws.data.workspace_settings.config().clone();
-        config.add_layer(
-            ConfigLayer::parse(
-                ConfigSource::CommandArg,
-                "user.name = \"\"\nuser.email = \"\"",
-            )
-            .unwrap(),
-        );
-        ws.data.workspace_settings = UserSettings::from_config_and_home_dir(config, None).unwrap();
+        ws.override_config("user.name = \"\"\nuser.email = \"\"")
+            .await?;
 
         let result = DescribeRevision {
             id: revs::working_copy(),

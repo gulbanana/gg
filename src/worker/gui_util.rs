@@ -13,7 +13,6 @@ use std::{
 use anyhow::{Context, Error, Result, anyhow};
 use futures_util::TryStreamExt;
 use itertools::Itertools;
-use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use jj_cli::{
     cli_util::{self, short_operation_hash},
     git_util::load_git_import_options,
@@ -21,7 +20,7 @@ use jj_cli::{
 };
 use jj_frontend::{
     git_util::is_colocated_git_workspace,
-    revset_util::{self, default_ignored_remote_name},
+    workspace_env::{WorkspaceEnvironment, WorkspaceEnvironmentDiagnostics},
 };
 use jj_lib::{
     backend::{BackendError, ChangeId, CommitId},
@@ -29,7 +28,7 @@ use jj_lib::{
     default_backend_factories,
     default_index::DefaultReadonlyIndex,
     file_util,
-    fileset::{self, FilesetAliasesMap, FilesetDiagnostics, FilesetParseContext},
+    fileset::{self, FilesetAliasesMap, FilesetDiagnostics},
     git::{self, GitSettings, GitSubprocessOptions, REMOTE_NAME_FOR_LOCAL_GIT_REPO},
     git_backend::GitBackend,
     gitignore::GitIgnoreFile,
@@ -43,14 +42,13 @@ use jj_lib::{
     repo::{ReadonlyRepo, Repo, RepoLoader, RepoLoaderError},
     repo_path::RepoPath,
     revset::{
-        self, Revset, RevsetAliasesMap, RevsetDiagnostics, RevsetEvaluationError, RevsetExpression,
-        RevsetExtensions, RevsetParseContext, RevsetResolutionError, RevsetStreamExt,
-        RevsetWorkspaceContext, SymbolResolverExtension, UserRevsetExpression,
+        self, ResolvedRevsetExpression, Revset, RevsetAliasesMap, RevsetDiagnostics,
+        RevsetEvaluationError, RevsetExpression, RevsetParseContext, RevsetResolutionError,
+        RevsetStreamExt, SymbolResolverExtension, UserRevsetExpression,
     },
     rewrite,
     settings::{HumanByteSize, UserSettings},
     transaction::Transaction,
-    ui_path::RepoPathUiConverter,
     view::View,
     working_copy::{CheckoutStats, SnapshotOptions},
     workspace::{
@@ -79,21 +77,12 @@ pub struct WorkspaceSession<'a> {
 
     // workspace-level data, initialised once
     pub(crate) workspace: Workspace,
-    pub(crate) data: WorkspaceData,
+    // takes its settings from the workspace's repo loader, so must be rebuilt along with it
+    env: WorkspaceEnvironment,
     is_large: bool, // this is based on the head operation and thus derived from the rest of the data
-    is_colocated: bool, // theoretically operation-specific but we don't support switching horses
 
     // operation-specific data, containing a repo view and derived extras
     operation: OperationData,
-}
-
-pub(crate) struct WorkspaceData {
-    pub path_converter: RepoPathUiConverter,
-    extensions: RevsetExtensions,
-    pub workspace_settings: UserSettings,
-    pub aliases_map: RevsetAliasesMap,
-    pub fileset_aliases_map: FilesetAliasesMap,
-    pub query_choices: HashMap<String, String>,
 }
 
 /// state derived from a specific operation
@@ -123,11 +112,9 @@ impl From<BackendError> for RevsetError {
 
 impl WorkerSession {
     pub async fn load_workspace(&mut self, cwd: &Path) -> Result<WorkspaceSession<'_>> {
-        let factory = DefaultWorkspaceLoaderFactory;
-        let loader = factory.create(find_workspace_dir(cwd))?;
+        let loader = DefaultWorkspaceLoaderFactory.create(find_workspace_dir(cwd))?;
 
-        let (settings, aliases_map, fileset_aliases_map, preset_choices) =
-            read_config(Some(loader.repo_path()))?;
+        let (settings, aliases_map, fileset_aliases_map) = read_config(Some(loader.repo_path()))?;
 
         let workspace = loader.load(
             &settings,
@@ -135,41 +122,15 @@ impl WorkerSession {
             &default_backend_factories::default_working_copy_factories(),
         )?;
 
-        let path_converter = RepoPathUiConverter::Fs {
-            cwd: workspace.workspace_root().to_owned(),
-            base: workspace.workspace_root().to_owned(),
-        };
-
-        let data: WorkspaceData = WorkspaceData {
-            workspace_settings: settings,
-            path_converter,
-            aliases_map,
-            fileset_aliases_map,
-            extensions: Default::default(),
-            query_choices: preset_choices,
-        };
-
-        let operation = load_at_head(&workspace, &data).await?;
-
-        let index_store = workspace.repo_loader().index_store();
-        let index = index_store
-            .get_index_at_op(operation.repo.operation(), workspace.repo_loader().store())
-            .await?;
-        let is_large = if let Some(default_index) = index.downcast_ref::<DefaultReadonlyIndex>() {
-            let stats = default_index.stats();
-            stats.num_commits as i64 >= data.workspace_settings.query_large_repo_heuristic()
-        } else {
-            true
-        };
-
-        let is_colocated = is_colocated_git_workspace(&workspace)?;
+        let env = load_environment(&workspace, aliases_map, fileset_aliases_map)?;
+        let operation = load_at_head(&workspace, &env).await?;
+        let is_large = is_large_repo(&workspace, &env, &operation).await?;
 
         Ok(WorkspaceSession {
             session: self,
             workspace,
-            data,
+            env,
             is_large,
-            is_colocated,
             operation,
         })
     }
@@ -182,6 +143,61 @@ impl WorkspaceSession<'_> {
 
     pub fn wc_id(&self) -> &CommitId {
         &self.operation.wc_id
+    }
+
+    pub(crate) fn env(&self) -> &WorkspaceEnvironment {
+        &self.env
+    }
+
+    pub(crate) fn settings(&self) -> &UserSettings {
+        self.env.settings()
+    }
+
+    fn is_colocated(&self) -> bool {
+        self.env.working_copy_shared_with_git()
+    }
+
+    /// reloads the workspace with new config, staying at the current operation
+    pub(crate) async fn reload_config(
+        &mut self,
+        settings: UserSettings,
+        aliases_map: RevsetAliasesMap,
+        fileset_aliases_map: FilesetAliasesMap,
+    ) -> Result<()> {
+        let loader = DefaultWorkspaceLoaderFactory.create(self.workspace.workspace_root())?;
+        let workspace = loader.load(
+            &settings,
+            &default_backend_factories::default_backend_factories(),
+            &default_backend_factories::default_working_copy_factories(),
+        )?;
+
+        let env = load_environment(&workspace, aliases_map, fileset_aliases_map)?;
+        let repo = workspace
+            .repo_loader()
+            .load_at(self.operation.repo.operation())
+            .await?;
+        let operation = OperationData::new(workspace.workspace_name(), &env, repo);
+        let is_large = is_large_repo(&workspace, &env, &operation).await?;
+
+        self.workspace = workspace;
+        self.env = env;
+        self.operation = operation;
+        self.is_large = is_large;
+        Ok(())
+    }
+
+    /// layers extra config on top of the current settings, keeping the current aliases
+    #[cfg(test)]
+    pub(crate) async fn override_config(&mut self, toml: &str) -> Result<()> {
+        use jj_lib::config::{ConfigLayer, ConfigSource};
+
+        let mut config = self.settings().config().clone();
+        config.add_layer(ConfigLayer::parse(ConfigSource::CommandArg, toml)?);
+        let settings = self.settings().with_new_config(config)?;
+        let aliases_map = self.env.revset_aliases_map().clone();
+        let fileset_aliases_map = self.env.fileset_parse_context().aliases_map.clone();
+        self.reload_config(settings, aliases_map, fileset_aliases_map)
+            .await
     }
 
     pub async fn add_workspace(&mut self, name: String, path: PathBuf) -> Result<()> {
@@ -209,11 +225,9 @@ impl WorkspaceSession<'_> {
         // snapshot current workspace before creating the new one, with a gitignore if colocating
         self.import_and_snapshot(true, false).await?;
 
-        let colocate =
-            self.is_colocated && self.data.workspace_settings.get_bool("git.colocate")?;
+        let colocate = self.is_colocated() && self.settings().get_bool("git.colocate")?;
         if colocate {
-            let subprocess_options =
-                GitSubprocessOptions::from_settings(&self.data.workspace_settings)?;
+            let subprocess_options = GitSubprocessOptions::from_settings(self.settings())?;
             git::create_worktree(self.repo().store(), subprocess_options, &path)?;
         }
 
@@ -322,7 +336,7 @@ impl WorkspaceSession<'_> {
             return;
         }
 
-        let result = GitSubprocessOptions::from_settings(&self.data.workspace_settings)
+        let result = GitSubprocessOptions::from_settings(self.settings())
             .map_err(Error::new)
             .and_then(|options| {
                 git::unlink_worktree(self.repo().store(), options, worktree_path)
@@ -347,7 +361,7 @@ impl WorkspaceSession<'_> {
 
         // capture before locking the working copy
         let workspace_store = self.repo().loader().workspace_store().clone();
-        let is_colocated = self.is_colocated;
+        let is_colocated = self.is_colocated();
 
         let mut locked_ws = self.workspace.start_working_copy_mutation().await?;
 
@@ -361,19 +375,22 @@ impl WorkspaceSession<'_> {
             git::export_refs(tx.repo_mut())?;
         }
 
-        self.operation = OperationData::new(
-            &new_name,
-            &self.data,
-            tx.commit(format!(
+        let repo = tx
+            .commit(format!(
                 "rename workspace '{}' to '{}'",
                 old_name.as_symbol(),
                 new_name.as_symbol()
             ))
-            .await?,
-        );
-        locked_ws
-            .finish(self.operation.repo.op_id().clone())
             .await?;
+        locked_ws.finish(repo.op_id().clone()).await?;
+
+        // the environment captured the old name, which `@` resolves against
+        self.env = load_environment(
+            &self.workspace,
+            self.env.revset_aliases_map().clone(),
+            self.env.fileset_parse_context().aliases_map.clone(),
+        )?;
+        self.operation = OperationData::new(&new_name, &self.env, repo);
 
         Ok(Some(self.format_status()))
     }
@@ -447,7 +464,7 @@ impl WorkspaceSession<'_> {
     }
 
     pub(crate) async fn load_at_head(&mut self) -> Result<bool> {
-        let head = load_at_head(&self.workspace, &self.data).await?;
+        let head = load_at_head(&self.workspace, &self.env).await?;
         if head.repo.op_id() != self.operation.repo.op_id() {
             self.operation = head;
             Ok(true)
@@ -458,7 +475,7 @@ impl WorkspaceSession<'_> {
 
     /***********************************************************/
     /* Functions for evaluating revset expressions             */
-    /* unfortunately parse_context and resolver are not cached */
+    /* unfortunately the resolver is not cached                */
     /***********************************************************/
 
     pub(crate) fn evaluate_revset_expr<'op>(
@@ -505,12 +522,16 @@ impl WorkspaceSession<'_> {
     }
 
     pub(crate) fn evaluate_immutable(&self) -> Result<Box<dyn Revset + '_>> {
-        let mut diagnostics = RevsetDiagnostics::new(); // XXX pass this down, then include it in the Result
-        let expr =
-            revset_util::parse_immutable_heads_expression(&mut diagnostics, &self.parse_context())?;
-        let expr = expr.ancestors();
-        let revset = self.evaluate_revset_expr(self.operation.repo.as_ref(), expr)?;
-        Ok(revset)
+        let repo = self.operation.repo.as_ref();
+        Ok(self.resolve_immutable(repo)?.evaluate(repo)?)
+    }
+
+    // resolved without our prefix context, which is only valid for the loaded repo
+    fn resolve_immutable(&self, repo: &dyn Repo) -> Result<Arc<ResolvedRevsetExpression>> {
+        Ok(self
+            .env
+            .resolve_immutable_expression(repo, false)
+            .block_on()?)
     }
 
     fn resolve_optional<'op, 'set: 'op, T: AsRef<dyn Revset + 'set>>(
@@ -717,8 +738,7 @@ impl WorkspaceSession<'_> {
      *************************************************************/
 
     fn parse_context(&self) -> RevsetParseContext<'_> {
-        self.data
-            .parse_context(self.workspace.workspace_name(), self.repo().store())
+        self.env.revset_parse_context()
     }
 
     // the prefix context caches this itself, but the way it does so is not convenient for us - you need a fallible method and the &dyn Repo
@@ -771,12 +791,13 @@ impl WorkspaceSession<'_> {
         };
 
         let default_revset =
-            config::read_log_revset(&self.data.workspace_settings, &self.data.aliases_map);
+            config::read_log_revset(self.settings(), self.env.revset_aliases_map());
 
         let mut query_choices = HashMap::new();
         query_choices.insert("default".to_string(), default_revset.clone());
 
-        if self.data.query_choices.is_empty() {
+        let preset_choices = config::read_preset_choices(self.settings().config());
+        if preset_choices.is_empty() {
             query_choices.insert(
                 "tracked-bookmarks".to_string(),
                 "@ | ancestors(bookmarks(), 5)".to_string(),
@@ -787,7 +808,7 @@ impl WorkspaceSession<'_> {
             );
             query_choices.insert("all-revisions".to_string(), "all()".to_string());
         } else {
-            query_choices.extend(self.data.query_choices.clone());
+            query_choices.extend(preset_choices);
         }
 
         let latest_query = self
@@ -797,10 +818,8 @@ impl WorkspaceSession<'_> {
             .unwrap_or(&default_revset)
             .clone();
 
-        let has_external_diff_tool =
-            has_external_tool(&self.data.workspace_settings, "ui.diff-formatter");
-        let has_external_merge_tool =
-            has_external_tool(&self.data.workspace_settings, "ui.merge-editor");
+        let has_external_diff_tool = has_external_tool(self.settings(), "ui.diff-formatter");
+        let has_external_merge_tool = has_external_tool(self.settings(), "ui.merge-editor");
 
         Ok(messages::RepoConfig::Workspace {
             absolute_path,
@@ -808,9 +827,9 @@ impl WorkspaceSession<'_> {
             query_choices,
             latest_query,
             status: self.format_status(),
-            theme_override: self.data.workspace_settings.ui_theme_override(),
-            mark_unpushed_bookmarks: self.data.workspace_settings.ui_mark_unpushed_bookmarks(),
-            track_recent_workspaces: self.data.workspace_settings.ui_track_recent_workspaces(),
+            theme_override: self.settings().ui_theme_override(),
+            mark_unpushed_bookmarks: self.settings().ui_mark_unpushed_bookmarks(),
+            track_recent_workspaces: self.settings().ui_track_recent_workspaces(),
             ignore_immutable: self.session.ignore_immutable,
             has_external_diff_tool,
             has_external_merge_tool,
@@ -964,14 +983,8 @@ impl WorkspaceSession<'_> {
         ids: impl IntoIterator<Item = CommitId>,
     ) -> Result<bool> {
         let check_revset = RevsetExpression::commits(ids.into_iter().collect());
-
-        let mut diagnostics = RevsetDiagnostics::new();
-        let immutable_heads =
-            revset_util::parse_immutable_heads_expression(&mut diagnostics, &self.parse_context())?;
-        let immutable_revset = immutable_heads.ancestors();
-        let intersection_revset = check_revset.intersection(&immutable_revset);
-
-        let immutable_revs = self.evaluate_revset_expr(repo, intersection_revset)?;
+        let intersection_revset = check_revset.intersection(&self.resolve_immutable(repo)?);
+        let immutable_revs = intersection_revset.evaluate(repo)?;
         Ok(!immutable_revs.is_empty().block_on()?)
     }
 
@@ -1002,8 +1015,7 @@ impl WorkspaceSession<'_> {
 
     pub(crate) async fn start_transaction(&mut self) -> Result<Transaction> {
         let auto_update_stale = self
-            .data
-            .workspace_settings
+            .settings()
             .get_bool("snapshot.auto-update-stale")
             .unwrap_or(false);
         self.import_and_snapshot(true, auto_update_stale).await?;
@@ -1069,7 +1081,7 @@ impl WorkspaceSession<'_> {
             .get_wc_commit_id(self.workspace.workspace_name())
             .map(|commit_id| tx.repo().store().get_commit(commit_id))
             .transpose()?;
-        if self.is_colocated {
+        if self.is_colocated() {
             if let Some(wc_commit) = &maybe_new_wc_commit {
                 git::reset_head(
                     tx.repo_mut(),
@@ -1082,7 +1094,7 @@ impl WorkspaceSession<'_> {
             git::export_refs(tx.repo_mut())?;
         }
 
-        self.operation = OperationData::new(self.name(), &self.data, tx.commit(description).await?);
+        self.operation = OperationData::new(self.name(), &self.env, tx.commit(description).await?);
 
         // XXX do this only if loaded at head, which is currently always true, but won't be once we have undo-redo
         if let Some(new_commit) = &maybe_new_wc_commit {
@@ -1100,21 +1112,20 @@ impl WorkspaceSession<'_> {
     ) -> Result<bool> {
         if !(force
             || self
-                .data
-                .workspace_settings
+                .settings()
                 .query_auto_snapshot()
                 .unwrap_or(!self.is_large))
         {
             return Ok(false);
         }
 
-        if self.is_colocated {
+        if self.is_colocated() {
             self.import_git_head().await?;
         }
 
         let updated_working_copy = self.snapshot_working_copy(auto_update_stale).await?;
 
-        if self.is_colocated {
+        if self.is_colocated() {
             self.import_git_refs().await?;
         }
 
@@ -1137,6 +1148,16 @@ impl WorkspaceSession<'_> {
         let base_ignores = self
             .operation
             .base_ignores(self.workspace.workspace_root())?;
+
+        // read before locking the working copy, which borrows the workspace
+        let HumanByteSize(mut max_new_file_size) = self
+            .settings()
+            .get_value_with("snapshot.max-new-file-size", TryInto::try_into)?;
+        if max_new_file_size == 0 {
+            max_new_file_size = u64::MAX;
+        }
+        let auto_tracking_matcher = self.auto_tracking_matcher()?;
+        let is_colocated = self.is_colocated();
 
         // Compare working-copy tree and operation with repo's, and reload as needed.
         let mut locked_ws = self.workspace.start_working_copy_mutation().await?;
@@ -1199,21 +1220,13 @@ impl WorkspaceSession<'_> {
             }
         };
 
-        let HumanByteSize(mut max_new_file_size) = self
-            .data
-            .workspace_settings
-            .get_value_with("snapshot.max-new-file-size", TryInto::try_into)?;
-        if max_new_file_size == 0 {
-            max_new_file_size = u64::MAX;
-        }
-
         let (new_tree_id, _) = locked_ws
             .locked_wc()
             .snapshot(&SnapshotOptions {
                 base_ignores,
                 progress: None,
                 max_new_file_size,
-                start_tracking_matcher: self.data.auto_tracking_matcher()?.as_ref(),
+                start_tracking_matcher: auto_tracking_matcher.as_ref(),
                 force_tracking_matcher: &NothingMatcher,
             })
             .await?;
@@ -1233,13 +1246,13 @@ impl WorkspaceSession<'_> {
 
             mut_repo.rebase_descendants().await?;
 
-            if self.is_colocated {
+            if is_colocated {
                 git::export_refs(mut_repo)?;
             }
 
             self.operation = OperationData::new(
                 &workspace_name,
-                &self.data,
+                &self.env,
                 tx.commit("snapshot working copy").await?,
             );
         }
@@ -1249,6 +1262,25 @@ impl WorkspaceSession<'_> {
             .await?;
 
         Ok(did_anything)
+    }
+
+    fn auto_tracking_matcher(&self) -> Result<Box<dyn Matcher>> {
+        let pattern = self
+            .settings()
+            .get_string("snapshot.auto-track")
+            .unwrap_or_else(|_| "all()".to_string()); // same default as jj-cli
+
+        let mut diagnostics = FilesetDiagnostics::new();
+        let expression = fileset::parse(
+            &mut diagnostics,
+            &pattern,
+            &self.env.fileset_parse_context_for_config(),
+        )?;
+        if let Some(diagnostic) = diagnostics.into_iter().next() {
+            return Err(anyhow!("snapshot.auto-track: {}", diagnostic));
+        }
+
+        Ok(expression.to_matcher())
     }
 
     async fn update_working_copy(
@@ -1313,7 +1345,7 @@ impl WorkspaceSession<'_> {
 
             self.operation = OperationData::new(
                 &workspace_name,
-                &self.data,
+                &self.env,
                 tx.commit("import git head").await?,
             );
 
@@ -1327,8 +1359,8 @@ impl WorkspaceSession<'_> {
     }
 
     async fn import_git_refs(&mut self) -> Result<()> {
-        let git_settings = GitSettings::from_settings(&self.data.workspace_settings)?;
-        let remote_settings = self.data.workspace_settings.remote_settings()?;
+        let git_settings = GitSettings::from_settings(self.settings())?;
+        let remote_settings = self.settings().remote_settings()?;
         let import_options = load_git_import_options(&Ui::null(), &git_settings, &remote_settings)
             .map_err(|e| Error::new(e.error))?;
         let mut tx = cli_util::start_repo_transaction(&self.operation.repo, self.name(), &[]);
@@ -1347,88 +1379,53 @@ impl WorkspaceSession<'_> {
     }
 }
 
-impl WorkspaceData {
-    // unfortunately not cached as it borrows from everything
-    fn parse_context<'a>(
-        &'a self,
-        name: &'a WorkspaceName,
-        store: &'a jj_lib::store::Store,
-    ) -> RevsetParseContext<'a> {
-        let workspace_context = RevsetWorkspaceContext {
-            path_converter: &self.path_converter,
-            workspace_name: name,
-        };
-        let now = if let Some(timestamp) = self.workspace_settings.commit_timestamp() {
-            Timestamp::from_millisecond(timestamp.timestamp.0)
-                .unwrap()
-                .to_zoned_datetime(TimeZone::system())
-        } else {
-            ZonedDateTime::now()
-        };
-        RevsetParseContext {
-            aliases_map: &self.aliases_map,
-            local_variables: HashMap::new(),
-            user_email: self.workspace_settings.user_email(),
-            current_time: now,
-            default_ignored_remote: default_ignored_remote_name(store),
-            fileset_aliases_map: &self.fileset_aliases_map,
-            extensions: &self.extensions,
-            workspace: Some(workspace_context),
-        }
-    }
+fn load_environment(
+    workspace: &Workspace,
+    aliases_map: RevsetAliasesMap,
+    fileset_aliases_map: FilesetAliasesMap,
+) -> Result<WorkspaceEnvironment> {
+    let mut diagnostics = WorkspaceEnvironmentDiagnostics::new();
+    // there's no meaningful cwd for a gui, so paths are relative to the workspace root
+    let result = WorkspaceEnvironment::new(
+        &mut diagnostics,
+        workspace,
+        workspace.workspace_root(),
+        Default::default(),
+        fileset_aliases_map,
+        aliases_map,
+    );
+    log_revset_diagnostics(
+        "revset-aliases.immutable_heads()",
+        &diagnostics.immutable_heads,
+    );
+    log_revset_diagnostics("revsets.short-prefixes", &diagnostics.short_prefixes);
+    Ok(result?)
+}
 
-    pub fn auto_tracking_matcher(&self) -> Result<Box<dyn Matcher>> {
-        let pattern = self
-            .workspace_settings
-            .get_string("snapshot.auto-track")
-            .unwrap_or_else(|_| "all()".to_string()); // same default as jj-cli
-
-        let mut diagnostics = FilesetDiagnostics::new();
-        let parse_context = FilesetParseContext {
-            aliases_map: &self.fileset_aliases_map,
-            path_converter: &self.path_converter,
-        };
-        let expression = fileset::parse(&mut diagnostics, &pattern, &parse_context)?;
-        if let Some(diagnostic) = diagnostics.into_iter().next() {
-            return Err(anyhow!("snapshot.auto-track: {}", diagnostic));
-        }
-
-        Ok(expression.to_matcher())
+fn log_revset_diagnostics(source: &str, diagnostics: &RevsetDiagnostics) {
+    for diagnostic in diagnostics {
+        log::warn!("In `{source}`: {diagnostic}");
     }
 }
 
 impl OperationData {
-    pub fn new(id: &WorkspaceName, data: &WorkspaceData, repo: Arc<ReadonlyRepo>) -> OperationData {
+    pub fn new(
+        id: &WorkspaceName,
+        env: &WorkspaceEnvironment,
+        repo: Arc<ReadonlyRepo>,
+    ) -> OperationData {
         let wc_id = repo
             .view()
             .get_wc_commit_id(id)
             .expect("No working copy found for workspace")
             .clone();
 
-        let revset_string: String = data
-            .workspace_settings
-            .get_string("revsets.short-prefixes")
-            .unwrap_or_else(|_| {
-                data.workspace_settings
-                    .get_string("revsets.log")
-                    .unwrap_or_default()
-            });
-
-        // guarantee that an index can be populated - we will unwrap later
-        let prefix_context =
-            IdPrefixContext::default().disambiguate_within(if !revset_string.is_empty() {
-                parse_revset(&data.parse_context(id, repo.store()), &revset_string)
-                    .expect("init prefix context: parse revsets.short-prefixes")
-            } else {
-                RevsetExpression::all()
-            });
-
         OperationData {
             repo,
             wc_id,
             ref_index: OnceCell::default(),
             workspace_index: OnceCell::default(),
-            prefix_context,
+            prefix_context: env.new_id_prefix_context(),
         }
     }
 
@@ -1657,7 +1654,27 @@ fn has_external_tool(settings: &UserSettings, config_key: &'static str) -> bool 
 /* misc helpers that should be better organised */
 /************************************************/
 
-async fn load_at_head(workspace: &Workspace, data: &WorkspaceData) -> Result<OperationData> {
+async fn is_large_repo(
+    workspace: &Workspace,
+    env: &WorkspaceEnvironment,
+    operation: &OperationData,
+) -> Result<bool> {
+    let index = workspace
+        .repo_loader()
+        .index_store()
+        .get_index_at_op(operation.repo.operation(), workspace.repo_loader().store())
+        .await?;
+    Ok(
+        if let Some(default_index) = index.downcast_ref::<DefaultReadonlyIndex>() {
+            let stats = default_index.stats();
+            stats.num_commits as i64 >= env.settings().query_large_repo_heuristic()
+        } else {
+            true
+        },
+    )
+}
+
+async fn load_at_head(workspace: &Workspace, env: &WorkspaceEnvironment) -> Result<OperationData> {
     let loader = workspace.repo_loader();
 
     let op = op_heads_store::resolve_op_heads(
@@ -1679,5 +1696,5 @@ async fn load_at_head(workspace: &Workspace, data: &WorkspaceData) -> Result<Ope
         .await
         .context("load op head")?;
 
-    Ok(OperationData::new(workspace.workspace_name(), data, repo))
+    Ok(OperationData::new(workspace.workspace_name(), env, repo))
 }

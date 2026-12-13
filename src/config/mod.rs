@@ -163,15 +163,10 @@ pub fn resolve_repo_path(dir: Option<&Path>) -> Option<PathBuf> {
 /// user config, and (when `repo_path` is `Some`) repo-level config. Any
 /// non-native `gg.*` keys are extracted as jj overrides (see module docs).
 ///
-/// Returns `(settings, revset_aliases, preset_query_choices)`.
+/// Returns `(settings, revset_aliases, fileset_aliases)`.
 pub fn read_config(
     repo_path: Option<&Path>,
-) -> Result<(
-    UserSettings,
-    RevsetAliasesMap,
-    FilesetAliasesMap,
-    HashMap<String, String>,
-)> {
+) -> Result<(UserSettings, RevsetAliasesMap, FilesetAliasesMap)> {
     let mut layers = vec![];
     let mut config_env = ConfigEnv::from_environment();
 
@@ -192,7 +187,6 @@ pub fn read_config(
     let mut config = config_env.resolve_config(&raw_config)?;
     let aliases_map = build_aliases_map(&config)?;
     let fileset_aliases_map = build_fileset_aliases_map(&config)?;
-    let query_choices = read_preset_choices(&config);
 
     if let Some(overrides) = extract_overrides(&config) {
         config.add_layer(overrides);
@@ -203,12 +197,7 @@ pub fn read_config(
         config_env.home_dir().map(ToOwned::to_owned),
     )?;
 
-    Ok((
-        workspace_settings,
-        aliases_map,
-        fileset_aliases_map,
-        query_choices,
-    ))
+    Ok((workspace_settings, aliases_map, fileset_aliases_map))
 }
 
 /// Scans all config layers for `gg.*` keys that aren't GG's own settings and
@@ -296,7 +285,7 @@ pub fn read_log_revset(settings: &UserSettings, aliases_map: &RevsetAliasesMap) 
     log_revset
 }
 
-fn read_preset_choices(stacked_config: &StackedConfig) -> HashMap<String, String> {
+pub(crate) fn read_preset_choices(stacked_config: &StackedConfig) -> HashMap<String, String> {
     let table_name = ConfigNamePathBuf::from_iter(["gg", "presets"]);
     let mut choices = HashMap::new();
 
