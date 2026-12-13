@@ -371,7 +371,8 @@ pub async fn query_revisions(ws: &WorkspaceSession<'_>, set: RevSet) -> Result<R
     format_tree_changes(ws, &mut changes, tree_diff, conflict_labels).await?;
 
     let mut conflicts = Vec::new();
-    for (path, entry) in final_tree.entries() {
+    let mut entries = final_tree.entries();
+    while let Some((path, entry)) = entries.next().await {
         if let Ok(entry) = entry
             && !entry.is_resolved()
         {

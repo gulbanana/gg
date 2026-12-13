@@ -190,6 +190,7 @@ impl Mutation for BackoutRevisions {
 
         tx.repo_mut()
             .rewrite_commit(&working_copy)
+            .await
             .set_tree(new_wc_tree)
             .write()
             .await?;
@@ -380,6 +381,7 @@ impl Mutation for DescribeRevision {
         let mut commit_builder = tx
             .repo_mut()
             .rewrite_commit(&described)
+            .await
             .set_description(self.new_description);
 
         if self.reset_author {
@@ -434,6 +436,7 @@ impl Mutation for DuplicateRevisions {
             let clone = tx
                 .repo_mut()
                 .rewrite_commit(&clonee)
+                .await
                 .clear_rewrite_source()
                 .generate_new_change_id()
                 .set_parents(clone_parents)

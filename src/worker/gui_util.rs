@@ -457,8 +457,10 @@ impl WorkspaceSession<'_> {
         repo: &'op dyn Repo,
         revset_expr: Arc<UserRevsetExpression>,
     ) -> Result<Box<dyn Revset + 'op>, RevsetError> {
-        let resolved_expression = revset_expr.resolve_user_expression(repo, &self.resolver())?;
-        let revset = resolved_expression.evaluate()?;
+        let resolved_revset = revset_expr
+            .resolve_user_expression(repo, &self.resolver())
+            .block_on()?;
+        let revset = resolved_revset.evaluate()?;
         Ok(revset)
     }
 
@@ -715,6 +717,7 @@ impl WorkspaceSession<'_> {
         self.operation
             .prefix_context
             .populate(self.repo())
+            .block_on()
             .expect("prefix context disambiguate_within()")
     }
 
@@ -840,6 +843,7 @@ impl WorkspaceSession<'_> {
         let prefix_len = self
             .prefix_index()
             .shortest_commit_prefix_len(self.operation.repo.as_ref(), id)
+            .block_on()
             .unwrap_or(id.hex().len());
 
         let hex = id.hex();
@@ -959,7 +963,7 @@ impl WorkspaceSession<'_> {
         let intersection_revset = check_revset.intersection(&immutable_revset);
 
         let immutable_revs = self.evaluate_revset_expr(repo, intersection_revset)?;
-        Ok(!immutable_revs.is_empty()?)
+        Ok(!immutable_revs.is_empty().block_on()?)
     }
 
     /// checks if any commit in an iterator is immutable
@@ -1212,6 +1216,7 @@ impl WorkspaceSession<'_> {
             let mut_repo = tx.repo_mut();
             let commit = mut_repo
                 .rewrite_commit(&wc_commit)
+                .await
                 .set_tree(new_tree_id)
                 .write()
                 .await?;

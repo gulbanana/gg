@@ -180,6 +180,7 @@ impl Mutation for ExternalResolve {
         let mut tx = ws.start_transaction().await?;
         tx.repo_mut()
             .rewrite_commit(&commit)
+            .await
             .set_tree(new_tree)
             .write()
             .await?;
