@@ -39,6 +39,7 @@ pub trait GGSettings {
     fn ui_theme_override(&self) -> Option<String>;
     fn ui_mark_unpushed_bookmarks(&self) -> bool;
     fn ui_track_recent_workspaces(&self) -> bool;
+    fn ui_description_wrap(&self) -> usize;
     /// legacy: the list now lives in [`crate::state`], and this is only read to migrate it
     fn ui_recent_workspaces(&self) -> Vec<String>;
     fn web_default_port(&self) -> u16;
@@ -76,6 +77,10 @@ impl GGSettings for UserSettings {
     fn ui_track_recent_workspaces(&self) -> bool {
         self.get_bool("gg.ui.track-recent-workspaces")
             .unwrap_or(true)
+    }
+
+    fn ui_description_wrap(&self) -> usize {
+        self.get_int("gg.ui.description-wrap").unwrap_or(72) as usize
     }
 
     fn ui_recent_workspaces(&self) -> Vec<String> {
