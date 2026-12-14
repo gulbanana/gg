@@ -20,6 +20,7 @@
     import ToggleWidget from "./controls/ToggleWidget.svelte";
     import Zone from "./objects/Zone.svelte";
     import { onEvent } from "./ipc";
+    import { reflow } from "./reflow";
     import AuthorSpan from "./controls/AuthorSpan.svelte";
     import ListWidget, { type List } from "./controls/ListWidget.svelte";
     import SetSpan from "./controls/SetSpan.svelte";
@@ -73,6 +74,26 @@
     }
 
     $: repoPath = $repoConfigEvent.type === "Workspace" ? $repoConfigEvent.absolute_path : "";
+    $: wrapWidth = $repoConfigEvent.type === "Workspace" ? $repoConfigEvent.description_wrap : 0;
+
+    function reflowSelection(node: HTMLTextAreaElement) {
+        let { value, selectionStart, selectionEnd } = node;
+
+        // widen to whole lines; a selection that only touches a line's newline doesn't take in that line
+        let end = value[selectionEnd - 1] === "\n" ? selectionEnd - 1 : selectionEnd;
+        let start = value[selectionStart] === "\n" && selectionStart < end ? selectionStart + 1 : selectionStart;
+        let lineStart = value.lastIndexOf("\n", start - 1) + 1;
+        let lineEnd = value.indexOf("\n", end);
+        if (lineEnd === -1) {
+            lineEnd = value.length;
+        }
+
+        let text = reflow(value.slice(lineStart, lineEnd), wrapWidth);
+        node.setSelectionRange(lineStart, lineEnd);
+        // unlike assigning value, this keeps the edit undoable and fires input for bind:value
+        document.execCommand("insertText", false, text);
+        node.setSelectionRange(lineStart, lineStart + text.length);
+    }
 
     function persistHeight(node: HTMLTextAreaElement, currentRepo: string) {
         let repo = currentRepo;
@@ -248,11 +269,23 @@
                 disabled={newestImmutable}
                 bind:value={editableDescription}
                 use:persistHeight={repoPath}
+                style:--wrap="{wrapWidth}ch"
                 on:dragenter={dragOverWidget}
                 on:dragover={dragOverWidget}
                 on:keydown={(ev) => {
                     if (descriptionChanged && ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
                         updateDescription();
+                    } else if (
+                        ev.altKey &&
+                        !ev.shiftKey &&
+                        !ev.metaKey &&
+                        !ev.ctrlKey &&
+                        ev.code === "KeyQ" &&
+                        ev.currentTarget.selectionStart !== ev.currentTarget.selectionEnd
+                    ) {
+                        // code, not key: on macOS Alt+Q types "œ", which still works with nothing selected
+                        ev.preventDefault();
+                        reflowSelection(ev.currentTarget);
                     }
                 }}></textarea>
         {/if}
@@ -405,6 +438,17 @@
         max-height: 60%;
         overflow: auto;
         flex-shrink: 0;
+        /* monospace so the ruler's ch offset lines up with characters */
+        font-family: var(--stack-code);
+        /* content-box origin keeps the ruler aligned when focus swaps padding for border */
+        background-origin: content-box;
+        background-image: linear-gradient(
+            to right,
+            transparent var(--wrap),
+            var(--ctp-surface1) var(--wrap),
+            var(--ctp-surface1) calc(var(--wrap) + 1px),
+            transparent calc(var(--wrap) + 1px)
+        );
     }
 
     .description-list {
