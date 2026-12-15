@@ -3,8 +3,11 @@
 ## [Unreleased]
 This release is based on Jujutsu 0.48.
 
+### Added
+- GG uses JJ's new `jj-frontend` crate, sharing a lot more code with the JJ CLI.
+
 ### Changed
-- GG now uses JJ's new `jj-frontend` crate, sharing more code with the CLI.
+- GG state is now kept in `$XDG_STATE_HOME/gg`, or `%LOCALAPPDATA%\gg` on Windows, rather than rewriting your config files. `gg.ui.recent-workspaces` will be migrated automatically on first write.
 
 ### Fixed
 - `ui.conflict-marker-style` was ignored - conflicts were always materialised with git-style markers in the revision pane, external diff and merge tools, and hunk operations.

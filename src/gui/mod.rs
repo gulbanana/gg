@@ -31,7 +31,6 @@ use tauri::{
 use tauri_plugin_log::{Target, TargetKind};
 use tauri_plugin_window_state::StateFlags;
 
-use gg_lib::config::GGSettings;
 use gg_lib::messages::{
     self,
     mutations::{
@@ -43,6 +42,7 @@ use gg_lib::messages::{
         RenameBookmark, RenameWorkspace, TrackBookmark, UndoOperation, UntrackBookmark,
     },
 };
+use gg_lib::state;
 use gg_lib::worker::{Mutation, Session, SessionEvent, WorkerSession};
 use sink::TauriSink;
 
@@ -257,7 +257,7 @@ fn enable_menu_items(app_handle: &AppHandle) -> Result<()> {
 }
 
 pub fn run_gui(options: super::RunOptions) -> Result<()> {
-    let recent_workspaces = options.settings.ui_recent_workspaces();
+    let recent_workspaces = state::read_recent_workspaces();
     let initial_recent = recent_workspaces.clone();
 
     let app = tauri::Builder::default();
@@ -1472,22 +1472,9 @@ fn update_menu_owner(window: &Window) -> Result<()> {
 
 // we're working with OS bindings that _don't_ use OsStr/PathBuf
 fn add_recent_workspaces(window: Window, workspace_path: String) -> Result<()> {
-    let app_state = window.state::<AppState>();
-    let session_tx: Sender<SessionEvent> = app_state.get_session(window.label());
-
-    let (read_tx, read_rx) = channel();
-    session_tx.send(SessionEvent::ReadConfigArray {
-        key: vec![
-            "gg".to_string(),
-            "ui".to_string(),
-            "recent-workspaces".to_string(),
-        ],
-        tx: read_tx,
-    })?;
-    let mut recent = read_rx.recv()??;
-    recent.retain(|x| x != &workspace_path);
-    recent.insert(0, workspace_path.clone());
-    recent.truncate(10);
+    // re-read rather than using AppState, so that other instances' additions survive
+    let mut recent = state::read_recent_workspaces();
+    state::push_recent_workspace(&mut recent, &workspace_path);
 
     // update os-specific recent items. macos and windows have dedicated
     // dock/taskbar registration apis; on macos this also covers the menubar,
@@ -1515,42 +1502,10 @@ fn add_recent_workspaces(window: Window, workspace_path: String) -> Result<()> {
 
     rebuild_menu(window.app_handle());
 
-    session_tx.send(SessionEvent::WriteConfigArray {
-        key: vec![
-            "gg".to_string(),
-            "ui".to_string(),
-            "recent-workspaces".to_string(),
-        ],
-        scope: ConfigSource::User,
-        values: recent,
-    })?;
-
-    Ok(())
+    state::write_recent_workspaces(&recent)
 }
 
 #[tauri::command(async)]
-fn query_recent_workspaces(
-    window: Window,
-    app_state: State<AppState>,
-) -> Result<Vec<String>, InvokeError> {
-    let session_tx: Sender<SessionEvent> = app_state.get_session(window.label());
-    let (call_tx, call_rx) = channel();
-    session_tx
-        .send(SessionEvent::ReadConfigArray {
-            key: vec![
-                "gg".to_string(),
-                "ui".to_string(),
-                "recent-workspaces".to_string(),
-            ],
-            tx: call_tx,
-        })
-        .map_err(InvokeError::from_error)?;
-
-    match call_rx.recv().map_err(InvokeError::from_error)? {
-        Ok(mut workspaces) => {
-            workspaces.truncate(10);
-            Ok(workspaces)
-        }
-        Err(_) => Ok(vec![]),
-    }
+fn query_recent_workspaces(app_state: State<AppState>) -> Vec<String> {
+    app_state.recent_workspaces.lock().unwrap().clone()
 }

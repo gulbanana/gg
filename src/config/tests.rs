@@ -393,7 +393,6 @@ mod extract_overrides {
         assert!(keys.contains("default-mode"));
         assert!(keys.contains("queries.log-page-size"));
         assert!(keys.contains("queries.large-repo-heuristic"));
-        assert!(keys.contains("ui.recent-workspaces"));
         assert!(keys.contains("ui.track-recent-workspaces"));
         assert!(keys.contains("ui.mark-unpushed-bookmarks"));
         assert!(keys.contains("ui.theme-override"));
@@ -403,6 +402,7 @@ mod extract_overrides {
         // supplementary keys not in gg.toml
         assert!(keys.contains("queries.auto-snapshot"));
         assert!(keys.contains("ui.mark-unpushed-branches"));
+        assert!(keys.contains("ui.recent-workspaces"));
         // table prefixes should NOT be in the set (only leaf keys)
         assert!(!keys.contains("queries"));
         assert!(!keys.contains("ui"));

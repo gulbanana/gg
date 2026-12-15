@@ -10,6 +10,7 @@ use crate::messages::{
     RepoConfig, RepoStatus, RevSet,
     queries::{LogPage, RevsResult},
 };
+use crate::state;
 use crate::worker::SessionEvent;
 
 use super::ApiError;
@@ -121,16 +122,8 @@ async fn query_remotes(
     Ok(Json(result))
 }
 
-async fn query_recent_workspaces(
-    State(state): State<AppState>,
-) -> Result<Json<Vec<String>>, ApiError> {
-    let (tx, rx) = channel();
-    state.worker_tx.send(SessionEvent::ReadConfigArray {
-        tx,
-        key: vec!["gg".into(), "ui".into(), "recent-workspaces".into()],
-    })?;
-    let result = rx.recv()?.unwrap_or_default();
-    Ok(Json(result))
+async fn query_recent_workspaces() -> Json<Vec<String>> {
+    Json(state::read_recent_workspaces())
 }
 
 async fn query_snapshot(

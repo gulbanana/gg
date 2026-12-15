@@ -13,6 +13,7 @@
 pub mod askpass;
 pub mod config;
 pub mod messages;
+pub mod state;
 pub mod web;
 pub mod worker;
 

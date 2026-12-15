@@ -13,10 +13,7 @@ large-repo-heuristic = 100000
 # auto-snapshot = 
 
 [gg.ui]
-# Stores a list of recently opened directories for shell integration
-recent-workspaces = []
-
-# When unset, GG will not update recent-workspaces or system jump lists.
+# When set, GG will record recently opened directories in $XDG_STATE_HOME/gg (%LOCALAPPDATA%\gg on Windows).
 track-recent-workspaces = true
 
 # When set, bookmarks that are local-only or remote-only will be visually indicated.

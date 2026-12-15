@@ -39,7 +39,7 @@ pub trait GGSettings {
     fn ui_theme_override(&self) -> Option<String>;
     fn ui_mark_unpushed_bookmarks(&self) -> bool;
     fn ui_track_recent_workspaces(&self) -> bool;
-    #[allow(dead_code)]
+    /// legacy: the list now lives in [`crate::state`], and this is only read to migrate it
     fn ui_recent_workspaces(&self) -> Vec<String>;
     fn web_default_port(&self) -> u16;
     fn web_client_timeout(&self) -> Duration;
@@ -108,7 +108,11 @@ impl GGSettings for UserSettings {
 }
 
 /// Native GG keys that have dynamic defaults and can't appear in gg.toml.
-const EXTRA_NATIVE_KEYS: &[&str] = &["queries.auto-snapshot", "ui.mark-unpushed-branches"];
+const EXTRA_NATIVE_KEYS: &[&str] = &[
+    "queries.auto-snapshot",
+    "ui.mark-unpushed-branches",
+    "ui.recent-workspaces",
+];
 
 /// Collect all leaf key paths from gg.toml under `[gg]` to identify native GG settings.
 fn native_keys() -> HashSet<String> {
