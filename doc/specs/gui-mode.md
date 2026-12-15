@@ -225,7 +225,7 @@ Menu items define accelerators like `"cmdorctrl+o"` for cross-platform support.
 
 GUI mode maintains a recent workspaces list, unless `gg.ui.track-recent-workspaces` is false:
 
-1. On workspace open, `add_recent_workspaces()` moves the workspace to the front of the list in `recent-workspaces.json`, under the state directory from `gg_lib::state` (`$XDG_STATE_HOME/gg`, or `%LOCALAPPDATA%\gg` on Windows)
+1. On workspace open, `add_recent_workspaces()` moves the workspace to the front of the list in `recent-workspaces.json`, under the state directory from `src/state.rs` (`$XDG_STATE_HOME/gg`, or `%LOCALAPPDATA%\gg` on Windows)
 2. List is truncated to 10 entries
 3. On Windows, also updates the taskbar jump list
 

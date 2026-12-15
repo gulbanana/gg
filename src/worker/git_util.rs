@@ -97,25 +97,14 @@ impl AuthContext {
         }
     }
 
-    /// Run a callback with git authentication and optional progress reporting.
-    ///
-    /// When `enable_askpass` is `false`, the askpass IPC server is skipped and
-    /// the callback receives an empty environment map. Progress reporting via
-    /// `SinkSubprogressCallback` still works regardless.
     pub fn with_callbacks<T>(
         &mut self,
         sink: Option<Arc<dyn crate::worker::EventSink>>,
-        enable_askpass: bool,
         f: impl FnOnce(&mut SinkSubprogressCallback, HashMap<OsString, OsString>) -> T,
     ) -> T {
         let mut callback = SinkSubprogressCallback(sink);
-
-        if enable_askpass {
-            let askpass_handle = serve_askpass(self.input.clone(), Arc::clone(&self.prompts));
-            f(&mut callback, askpass_handle.environment.clone())
-        } else {
-            f(&mut callback, HashMap::new())
-        }
+        let askpass_handle = serve_askpass(self.input.clone(), Arc::clone(&self.prompts));
+        f(&mut callback, askpass_handle.environment.clone())
     }
 
     pub fn into_result(self, err: anyhow::Error) -> MutationResult {
@@ -181,7 +170,7 @@ mod tests {
         let input = Some(InputResponse { fields });
         let mut ctx = AuthContext::new(input);
 
-        ctx.with_callbacks(None, true, |_cb, environment| {
+        ctx.with_callbacks(None, |_cb, environment| {
             let socket_path = environment
                 .get(&OsString::from("GG_ASKPASS_SOCKET"))
                 .expect("socket env set")
@@ -208,7 +197,7 @@ mod tests {
     fn test_askpass_ipc_without_credentials() {
         let mut ctx = AuthContext::new(None);
 
-        ctx.with_callbacks(None, true, |_cb, environment| {
+        ctx.with_callbacks(None, |_cb, environment| {
             let socket_path = environment
                 .get(&OsString::from("GG_ASKPASS_SOCKET"))
                 .expect("socket env set")

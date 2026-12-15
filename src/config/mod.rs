@@ -291,7 +291,7 @@ pub fn read_log_revset(settings: &UserSettings, aliases_map: &RevsetAliasesMap) 
 
 /// The presets from `[gg.presets]`, or built-in ones if none are configured. Presets saved from
 /// the UI are layered over these by [`crate::state::read_presets`].
-pub(crate) fn read_preset_choices(stacked_config: &StackedConfig) -> HashMap<String, String> {
+pub fn read_preset_choices(stacked_config: &StackedConfig) -> HashMap<String, String> {
     let choices = read_configured_presets(stacked_config);
     if !choices.is_empty() {
         return choices;

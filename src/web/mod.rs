@@ -1,9 +1,6 @@
 //! Web mode: an Axum HTTP server that serves the GG frontend and exposes a
 //! JSON API.
 //!
-//! The main entry point for library consumers is [`create_app`], which returns
-//! an [`axum::Router`] and a shutdown receiver. The router serves:
-//!
 //! - Static assets (the embedded Svelte frontend) at `/` and `/assets/*`
 //! - Query endpoints at `/api/query/*`
 //! - Mutation endpoints at `/api/mutate/{command}` (POST, JSON body)
@@ -70,9 +67,6 @@ impl<E: Into<anyhow::Error>> From<E> for ApiError {
 }
 
 /// Options specific to the `gg web` CLI subcommand.
-///
-/// These control how [`run_web`] binds and launches the server. They are not
-/// needed when calling [`create_app`] directly.
 #[derive(Default)]
 pub struct WebOptions {
     /// TCP port to bind to. When `None`, uses the value from
@@ -84,25 +78,25 @@ pub struct WebOptions {
     pub no_launch: bool,
 }
 
-#[doc(hidden)]
 #[tokio::main]
 pub async fn run_web(options: super::RunOptions, web_options: WebOptions) -> Result<()> {
-    let gg_level = if options.debug {
-        LevelFilter::Debug
-    } else {
-        LevelFilter::Info
-    };
     fern::Dispatch::new()
         .level(LevelFilter::Warn)
-        .level_for("gg", gg_level)
-        .level_for("gg_lib", gg_level)
+        .level_for(
+            "gg",
+            if options.debug {
+                LevelFilter::Debug
+            } else {
+                LevelFilter::Info
+            },
+        )
         .chain(std::io::stderr())
         .apply()?;
 
     let repo_path = config::resolve_repo_path(options.workspace.as_deref());
     let (repo_settings, _, _) = read_config(repo_path.as_deref())?;
     let client_timeout = repo_settings.web_client_timeout();
-    let (app, shutdown_rx) = create_app(options, Some(client_timeout))?;
+    let (app, shutdown_rx) = create_app(options, client_timeout)?;
 
     // bind to selected or random port
     let port = web_options
@@ -138,20 +132,10 @@ pub async fn run_web(options: super::RunOptions, web_options: WebOptions) -> Res
     Ok(())
 }
 
-/// Build an Axum [`Router`] that serves the GG frontend and JSON API.
-///
-/// It spawns a background worker thread (via [`WorkerSession`]) and wires up
-/// all routes. The returned [`oneshot::Receiver`] fires when the server should
-/// shut down (e.g. the last SSE client disconnected after `client_timeout`).
-///
-/// # Arguments
-///
-/// - `options` — workspace path, settings, and flags (see [`RunOptions`](super::RunOptions))
-/// - `client_timeout` — when `Some`, the server shuts itself down after all
-///   SSE clients have been disconnected for this duration
-pub fn create_app(
+/// the receiver fires when the server should shut down (all clients gone for `client_timeout`)
+fn create_app(
     options: super::RunOptions,
-    client_timeout: Option<Duration>,
+    client_timeout: Duration,
 ) -> Result<(Router, oneshot::Receiver<()>)> {
     let (shutdown_tx, shutdown_rx) = oneshot::channel(); // this one needs async
     let (worker_tx, worker_rx) = channel();
@@ -162,13 +146,8 @@ pub fn create_app(
     thread::spawn(move || {
         tauri::async_runtime::block_on(async {
             log::debug!("start worker");
-            let session = WorkerSession::new(
-                progress_sender,
-                options.workspace,
-                options.settings,
-                options.ignore_immutable,
-                options.enable_askpass,
-            );
+            let session =
+                WorkerSession::new(progress_sender, options.workspace, options.ignore_immutable);
             if let Err(err) = session.handle_events(&worker_rx).await {
                 log::error!("worker: {err:#}");
             }
@@ -198,16 +177,14 @@ pub fn create_app(
         .route("/api/events", get(stream_events))
         .with_state(state.clone());
 
-    if client_timeout.is_some() {
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(60)).await;
-                if state.is_dead() {
-                    break;
-                }
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            if state.is_dead() {
+                break;
             }
-        });
-    }
+        }
+    });
 
     if options.is_child {
         println!("Startup complete.");

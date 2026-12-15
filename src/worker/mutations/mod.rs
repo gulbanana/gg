@@ -263,25 +263,21 @@ impl Mutation for GitFetch {
                 tag: tag_expr,
             };
 
-            let result = auth_ctx.with_callbacks(
-                Some(progress_sender.clone()),
-                ws.session.enable_askpass,
-                |cb, env| {
-                    let mut subprocess_options = git_settings.to_subprocess_options();
-                    subprocess_options.environment = env;
+            let result = auth_ctx.with_callbacks(Some(progress_sender.clone()), |cb, env| {
+                let mut subprocess_options = git_settings.to_subprocess_options();
+                subprocess_options.environment = env;
 
-                    let mut fetcher =
-                        git::GitFetch::new(tx.repo_mut(), subprocess_options, &import_options)?;
+                let mut fetcher =
+                    git::GitFetch::new(tx.repo_mut(), subprocess_options, &import_options)?;
 
-                    fetcher
-                        .fetch(RemoteName::new(remote_name), &ref_expr, cb, None)
-                        .context("failed to fetch")?;
+                fetcher
+                    .fetch(RemoteName::new(remote_name), &ref_expr, cb, None)
+                    .context("failed to fetch")?;
 
-                    pollster::block_on(fetcher.import_refs()).context("failed to import refs")?;
+                pollster::block_on(fetcher.import_refs()).context("failed to import refs")?;
 
-                    Ok(())
-                },
-            );
+                Ok(())
+            });
 
             if let Err(err) = result {
                 return Ok(auth_ctx.into_result(err));
@@ -505,23 +501,19 @@ impl Mutation for GitPush {
                 tags: Vec::new(),
             };
 
-            let result = auth_ctx.with_callbacks(
-                Some(event_sink.clone()),
-                ws.session.enable_askpass,
-                |cb, env| {
-                    let mut subprocess_options = subprocess_options.clone();
-                    subprocess_options.environment = env;
+            let result = auth_ctx.with_callbacks(Some(event_sink.clone()), |cb, env| {
+                let mut subprocess_options = subprocess_options.clone();
+                subprocess_options.environment = env;
 
-                    git::push_refs(
-                        tx.repo_mut(),
-                        subprocess_options,
-                        RemoteName::new(remote_name),
-                        &targets,
-                        cb,
-                        &GitPushOptions::default(),
-                    )
-                },
-            );
+                git::push_refs(
+                    tx.repo_mut(),
+                    subprocess_options,
+                    RemoteName::new(remote_name),
+                    &targets,
+                    cb,
+                    &GitPushOptions::default(),
+                )
+            });
 
             match result {
                 Err(err) => return Ok(auth_ctx.into_result(err.into())),

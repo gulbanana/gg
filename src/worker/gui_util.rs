@@ -48,7 +48,6 @@ use jj_lib::{
         RevsetEvaluationError, RevsetExpression, RevsetParseContext, RevsetResolutionError,
         RevsetStreamExt, SymbolResolverExtension, UserRevsetExpression,
     },
-    rewrite,
     settings::{HumanByteSize, UserSettings},
     transaction::Transaction,
     view::View,
@@ -69,17 +68,11 @@ use crate::{
 };
 
 /// Loaded state of the worker thread, with borrowed JJ data.
-///
-/// Create one with [`WorkerSession::load_workspace()`], or use
-/// [`super::session::SessionEvent`]s in a dedicated thread to manage
-/// the state machine.
-///
-/// See the [crate-level docs](crate) for a usage overview.
 pub struct WorkspaceSession<'a> {
     pub session: &'a mut WorkerSession,
 
     // workspace-level data, initialised once
-    pub(crate) workspace: Workspace,
+    pub workspace: Workspace,
     // takes its settings from the workspace's repo loader, so must be rebuilt along with it
     env: WorkspaceEnvironment,
     is_large: bool, // this is based on the head operation and thus derived from the rest of the data
@@ -89,7 +82,7 @@ pub struct WorkspaceSession<'a> {
 }
 
 /// state derived from a specific operation
-pub(crate) struct OperationData {
+pub struct OperationData {
     pub repo: Arc<ReadonlyRepo>,
     pub wc_id: CommitId,
     ref_index: OnceCell<Rc<RefIndex>>,
@@ -99,7 +92,7 @@ pub(crate) struct OperationData {
 }
 
 #[derive(Debug, Error)]
-pub(crate) enum RevsetError {
+pub enum RevsetError {
     #[error(transparent)]
     Resolution(#[from] RevsetResolutionError),
     #[error(transparent)]
@@ -149,16 +142,16 @@ impl WorkspaceSession<'_> {
         &self.operation.wc_id
     }
 
-    pub(crate) fn env(&self) -> &WorkspaceEnvironment {
+    pub fn env(&self) -> &WorkspaceEnvironment {
         &self.env
     }
 
-    pub(crate) fn settings(&self) -> &UserSettings {
+    pub fn settings(&self) -> &UserSettings {
         self.env.settings()
     }
 
     /// hunks are diffed against materialized conflicts, so queries and mutations must agree on this
-    pub(crate) fn conflict_materialize_options(&self) -> ConflictMaterializeOptions {
+    pub fn conflict_materialize_options(&self) -> ConflictMaterializeOptions {
         ConflictMaterializeOptions {
             marker_style: self.env.conflict_marker_style(),
             marker_len: None,
@@ -176,7 +169,7 @@ impl WorkspaceSession<'_> {
 
     /// reloads the workspace with new config, staying at the current operation
     #[cfg(test)]
-    pub(crate) async fn reload_config(
+    pub async fn reload_config(
         &mut self,
         settings: UserSettings,
         aliases_map: RevsetAliasesMap,
@@ -206,7 +199,7 @@ impl WorkspaceSession<'_> {
 
     /// layers extra config on top of the current settings, keeping the current aliases
     #[cfg(test)]
-    pub(crate) async fn override_config(&mut self, toml: &str) -> Result<()> {
+    pub async fn override_config(&mut self, toml: &str) -> Result<()> {
         use jj_lib::config::{ConfigLayer, ConfigSource};
 
         let mut config = self.settings().config().clone();
@@ -218,27 +211,13 @@ impl WorkspaceSession<'_> {
             .await
     }
 
+    // no ui for this yet - it's how tests set up multiple workspaces
+    #[cfg(test)]
     pub async fn add_workspace(&mut self, name: String, path: PathBuf) -> Result<()> {
-        let workspace_name: WorkspaceNameBuf = name.into();
+        use jj_lib::rewrite;
 
-        anyhow::ensure!(
-            !workspace_name.as_str().is_empty(),
-            "workspace name cannot be empty"
-        );
-        anyhow::ensure!(
-            self.view().get_wc_commit_id(&workspace_name).is_none(),
-            "workspace '{}' already exists",
-            workspace_name.as_symbol()
-        );
-        if path.exists() {
-            anyhow::ensure!(
-                file_util::is_empty_dir(&path)?,
-                "destination path exists and is not an empty directory"
-            );
-        } else {
-            std::fs::create_dir(&path)
-                .with_context(|| format!("failed to create directory {}", path.display()))?;
-        }
+        let workspace_name: WorkspaceNameBuf = name.into();
+        std::fs::create_dir_all(&path)?;
 
         // snapshot current workspace before creating the new one, with a gitignore if colocating
         self.import_and_snapshot(true, false).await?;
@@ -304,39 +283,8 @@ impl WorkspaceSession<'_> {
         Ok(())
     }
 
-    pub async fn forget_workspace(&mut self, name: String) -> Result<()> {
-        let workspace_name: WorkspaceNameBuf = name.into();
-
-        anyhow::ensure!(
-            self.view().get_wc_commit_id(&workspace_name).is_some(),
-            "workspace '{}' not found",
-            workspace_name.as_symbol()
-        );
-        anyhow::ensure!(
-            *workspace_name != *self.name(),
-            "cannot forget the current workspace"
-        );
-
-        let worktree_path = self.reachable_workspace_path(&workspace_name);
-
-        let mut tx = self.start_transaction().await?;
-        tx.repo_mut().remove_workspace(&workspace_name).await?;
-
-        self.finish_transaction(
-            tx,
-            format!("forget workspace '{}'", workspace_name.as_symbol()),
-        )
-        .await?;
-
-        if let Some(worktree_path) = worktree_path {
-            self.unlink_git_worktree(&worktree_path);
-        }
-
-        Ok(())
-    }
-
     /// the path a workspace has or had. outlives forget, but must be captured first
-    pub(crate) fn reachable_workspace_path(&self, name: &WorkspaceName) -> Option<PathBuf> {
+    pub fn reachable_workspace_path(&self, name: &WorkspaceName) -> Option<PathBuf> {
         let path = self
             .repo()
             .loader()
@@ -348,7 +296,7 @@ impl WorkspaceSession<'_> {
     }
 
     /// the inverse of create_worktree() - removes the .git link and metadata
-    pub(crate) fn unlink_git_worktree(&self, worktree_path: &Path) {
+    pub fn unlink_git_worktree(&self, worktree_path: &Path) {
         // refuse to delete a .git belonging to some other repo (jj doesn't have this check, but probably should)
         let Ok(git_backend) = git::get_git_backend(self.repo().store()) else {
             return;
@@ -454,41 +402,30 @@ impl WorkspaceSession<'_> {
         }
     }
 
-    pub fn list_workspaces(&self) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .view()
-            .wc_commit_ids()
-            .keys()
-            .map(|name| name.as_symbol().to_string())
-            .collect();
-        names.sort();
-        names
-    }
-
-    pub(crate) fn sink(&self) -> Arc<dyn super::EventSink> {
+    pub fn sink(&self) -> Arc<dyn super::EventSink> {
         self.session.sink.clone()
     }
 
     // XXX maybe: hunt down uses and make nonpub
-    pub(crate) fn repo(&self) -> &ReadonlyRepo {
+    pub fn repo(&self) -> &ReadonlyRepo {
         self.operation.repo.as_ref()
     }
 
-    pub(crate) fn view(&self) -> &View {
+    pub fn view(&self) -> &View {
         self.operation.repo.view()
     }
 
-    pub(crate) fn get_commit(&self, id: &CommitId) -> Result<Commit> {
+    pub fn get_commit(&self, id: &CommitId) -> Result<Commit> {
         Ok(self.operation.repo.store().get_commit(id)?)
     }
 
-    pub(crate) fn git_repo(&self) -> Option<gix::Repository> {
+    pub fn git_repo(&self) -> Option<gix::Repository> {
         self.operation
             .git_backend()
             .map(|backend| backend.git_repo().to_owned())
     }
 
-    pub(crate) async fn load_at_head(&mut self) -> Result<bool> {
+    pub async fn load_at_head(&mut self) -> Result<bool> {
         let head = load_at_head(&self.workspace, &self.env).await?;
         if head.repo.op_id() != self.operation.repo.op_id() {
             self.operation = head;
@@ -503,7 +440,7 @@ impl WorkspaceSession<'_> {
     /* unfortunately the resolver is not cached                */
     /***********************************************************/
 
-    pub(crate) fn evaluate_revset_expr<'op>(
+    pub fn evaluate_revset_expr<'op>(
         &'op self,
         repo: &'op dyn Repo,
         revset_expr: Arc<UserRevsetExpression>,
@@ -515,7 +452,7 @@ impl WorkspaceSession<'_> {
         Ok(revset)
     }
 
-    pub(crate) fn evaluate_revset_str<'op>(
+    pub fn evaluate_revset_str<'op>(
         &'op self,
         revset_str: &str,
     ) -> Result<Box<dyn Revset + 'op>, RevsetError> {
@@ -523,7 +460,7 @@ impl WorkspaceSession<'_> {
         self.evaluate_revset_expr(self.operation.repo.as_ref(), revset_expr)
     }
 
-    pub(crate) fn evaluate_revset_commits<'op>(
+    pub fn evaluate_revset_commits<'op>(
         &'op self,
         ids: &[messages::CommitId],
     ) -> Result<Box<dyn Revset + 'op>, RevsetError> {
@@ -535,7 +472,7 @@ impl WorkspaceSession<'_> {
         self.evaluate_revset_expr(self.operation.repo.as_ref(), expr)
     }
 
-    pub(crate) fn evaluate_revset_changes<'op>(
+    pub fn evaluate_revset_changes<'op>(
         &'op self,
         ids: &[messages::ChangeId],
     ) -> Result<Box<dyn Revset + 'op>, RevsetError> {
@@ -546,7 +483,7 @@ impl WorkspaceSession<'_> {
         self.evaluate_revset_expr(self.operation.repo.as_ref(), expr)
     }
 
-    pub(crate) fn evaluate_immutable(&self) -> Result<Box<dyn Revset + '_>> {
+    pub fn evaluate_immutable(&self) -> Result<Box<dyn Revset + '_>> {
         let repo = self.operation.repo.as_ref();
         Ok(self.resolve_immutable(repo)?.evaluate(repo)?)
     }
@@ -597,7 +534,7 @@ impl WorkspaceSession<'_> {
     }
 
     // policy: queries operate on a precise change using offsets, with explicit not-found results
-    pub(crate) fn resolve_optional_id(&self, id: &RevId) -> Result<Option<Commit>, RevsetError> {
+    pub fn resolve_optional_id(&self, id: &RevId) -> Result<Option<Commit>, RevsetError> {
         let id_str = Self::format_id_str(id);
         let change_revset = match self.evaluate_revset_str(&id_str) {
             Ok(revset) => revset,
@@ -626,10 +563,7 @@ impl WorkspaceSession<'_> {
     }
 
     // policy: queries operate on a precise change using offsets, with explicit not-found results
-    pub(crate) fn resolve_optional_set(
-        &self,
-        set: &RevSet,
-    ) -> Result<Option<Vec<Commit>>, RevsetError> {
+    pub fn resolve_optional_set(&self, set: &RevSet) -> Result<Option<Vec<Commit>>, RevsetError> {
         let revset_str = format!(
             "{}::{}",
             Self::format_id_str(&set.from),
@@ -654,7 +588,7 @@ impl WorkspaceSession<'_> {
     // policy: most commands prefer to operate on a change and will fail if the change has been evolved
     // however, if it had a known offset they'll use that, and if it's *become* divergent,
     // they will fall back to the known commit so that divergences can be resolved
-    pub(crate) fn resolve_change_id(&self, id: &RevId) -> Result<Commit, RevsetError> {
+    pub fn resolve_change_id(&self, id: &RevId) -> Result<Commit, RevsetError> {
         let id_str = Self::format_id_str(id);
         let revset = self.evaluate_revset_str(&id_str)?;
         let store = self.operation.repo.store();
@@ -688,7 +622,7 @@ impl WorkspaceSession<'_> {
     }
 
     // policy: commands operating on a revset assume it uses precise targeting, including offsets if divergent
-    pub(crate) fn resolve_change_set(
+    pub fn resolve_change_set(
         &self,
         set: &RevSet,
         check_immutable: bool,
@@ -715,7 +649,7 @@ impl WorkspaceSession<'_> {
     }
 
     // not-really-policy: sometimes we only have a commit, not a change. this is a compromise and will ideally be eliminated
-    pub(crate) fn resolve_commit_id(&self, id: &messages::CommitId) -> Result<Commit, RevsetError> {
+    pub fn resolve_commit_id(&self, id: &messages::CommitId) -> Result<Commit, RevsetError> {
         let expr = RevsetExpression::commit(
             CommitId::try_from_hex(&id.hex).expect("frontend-validated id"),
         );
@@ -723,7 +657,7 @@ impl WorkspaceSession<'_> {
         self.resolve_single(revset)
     }
 
-    pub(crate) fn resolve_multiple<'op, 'set: 'op, T: AsRef<dyn Revset + 'set>>(
+    pub fn resolve_multiple<'op, 'set: 'op, T: AsRef<dyn Revset + 'set>>(
         &'op self,
         revset: T,
     ) -> Result<Vec<Commit>, RevsetError> {
@@ -738,7 +672,7 @@ impl WorkspaceSession<'_> {
         Ok(commits)
     }
 
-    pub(crate) fn resolve_multiple_commits(
+    pub fn resolve_multiple_commits(
         &self,
         ids: &[messages::CommitId],
     ) -> Result<Vec<Commit>, RevsetError> {
@@ -748,7 +682,7 @@ impl WorkspaceSession<'_> {
     }
 
     // XXX ideally this would apply the same policy as resolve_single_change
-    pub(crate) fn resolve_multiple_changes(
+    pub fn resolve_multiple_changes(
         &self,
         ids: impl IntoIterator<Item = RevId>,
     ) -> Result<Vec<Commit>, RevsetError> {
@@ -831,7 +765,7 @@ impl WorkspaceSession<'_> {
      * IPC-message formatting functions *
      ************************************/
 
-    pub(crate) fn format_config(&self) -> Result<messages::RepoConfig> {
+    pub fn format_config(&self) -> Result<messages::RepoConfig> {
         let absolute_path = self.workspace.workspace_root().into();
 
         let git_remotes = match self.git_repo() {
@@ -874,7 +808,7 @@ impl WorkspaceSession<'_> {
         })
     }
 
-    pub(crate) fn format_status(&self) -> messages::RepoStatus {
+    pub fn format_status(&self) -> messages::RepoStatus {
         messages::RepoStatus {
             operation_description: self
                 .operation
@@ -905,7 +839,7 @@ impl WorkspaceSession<'_> {
             .starts_with(UNDO_OP_DESC_PREFIX)
     }
 
-    pub(crate) fn format_commit_id(&self, id: &CommitId) -> messages::CommitId {
+    pub fn format_commit_id(&self, id: &CommitId) -> messages::CommitId {
         let prefix_len = self
             .prefix_index()
             .shortest_commit_prefix_len(self.operation.repo.as_ref(), id)
@@ -918,7 +852,7 @@ impl WorkspaceSession<'_> {
         messages::CommitId { hex, prefix, rest }
     }
 
-    pub(crate) fn format_change_id(
+    pub fn format_change_id(
         &self,
         commit_id: &CommitId,
         change_id: &ChangeId,
@@ -965,14 +899,14 @@ impl WorkspaceSession<'_> {
         }
     }
 
-    pub(crate) fn format_id(&self, commit: &Commit) -> RevId {
+    pub fn format_id(&self, commit: &Commit) -> RevId {
         RevId {
             commit: self.format_commit_id(commit.id()),
             change: self.format_change_id(commit.id(), commit.change_id()),
         }
     }
 
-    pub(crate) fn format_header(
+    pub fn format_header(
         &self,
         commit: &Commit,
         known_immutable: Option<bool>,
@@ -1002,10 +936,7 @@ impl WorkspaceSession<'_> {
         })
     }
 
-    pub(crate) fn format_path<T: AsRef<RepoPath>>(
-        &self,
-        repo_path: T,
-    ) -> Result<messages::TreePath> {
+    pub fn format_path<T: AsRef<RepoPath>>(&self, repo_path: T) -> Result<messages::TreePath> {
         let base_path = self.workspace.workspace_root();
         let relative_path =
             file_util::relative_path(base_path, &repo_path.as_ref().to_fs_path(base_path)?);
@@ -1028,13 +959,13 @@ impl WorkspaceSession<'_> {
 
     /// checks if any commit in an iterator is immutable
     /// can be slow! this codepath is for use in one-offs where nothing is cached
-    pub(crate) fn check_immutable(&self, ids: impl IntoIterator<Item = CommitId>) -> Result<bool> {
+    pub fn check_immutable(&self, ids: impl IntoIterator<Item = CommitId>) -> Result<bool> {
         self.check_immutable_with_repo(self.operation.repo.as_ref(), ids)
     }
 
     /// checks if any commit in a revset is immutable
     /// more efficient than check_immutable thanks to cached membership tests
-    pub(crate) fn check_immutable_revset(&self, revset: &dyn Revset) -> Result<bool> {
+    pub fn check_immutable_revset(&self, revset: &dyn Revset) -> Result<bool> {
         let immutable_revset = self.evaluate_immutable()?;
         let contains = immutable_revset.containing_fn();
         let mut stream = revset.stream();
@@ -1051,7 +982,7 @@ impl WorkspaceSession<'_> {
      * Ideally in future the code can be extracted to not depend on TUI. *
      *********************************************************************/
 
-    pub(crate) async fn start_transaction(&mut self) -> Result<Transaction> {
+    pub async fn start_transaction(&mut self) -> Result<Transaction> {
         let auto_update_stale = self
             .settings()
             .get_bool("snapshot.auto-update-stale")
@@ -1067,7 +998,7 @@ impl WorkspaceSession<'_> {
     /// Finish a transaction, protecting against the working copy landing on an immutable commit.
     /// Most mutations should use this. Use `finish_mutation` only for explicit "edit" actions
     /// where the user has deliberately chosen to edit an immutable commit.
-    pub(crate) async fn finish_transaction(
+    pub async fn finish_transaction(
         &mut self,
         tx: Transaction,
         description: impl Into<String>,
@@ -1081,7 +1012,7 @@ impl WorkspaceSession<'_> {
     /// on an immutable commit, a new commit is created on top to prevent accidental modification.
     /// Pass `ignore_immutable: true` only for explicit "edit" gestures (double-click, Enter, Edit
     /// button) where the user has deliberately chosen to edit an immutable commit.
-    pub(crate) async fn finish_transaction_for_edit(
+    pub async fn finish_transaction_for_edit(
         &mut self,
         tx: Transaction,
         description: impl Into<String>,
@@ -1160,7 +1091,7 @@ impl WorkspaceSession<'_> {
         Ok(Some(self.format_status()))
     }
 
-    pub(crate) async fn import_and_snapshot(
+    pub async fn import_and_snapshot(
         &mut self,
         force: bool,
         auto_update_stale: bool,
@@ -1554,7 +1485,7 @@ impl OperationData {
 }
 
 /// jj-cli has this, but it needs a `WorkspaceCommandHelper`
-pub(crate) fn maybe_add_gitignore(workspace: &Workspace) -> Result<()> {
+pub fn maybe_add_gitignore(workspace: &Workspace) -> Result<()> {
     if is_colocated_git_workspace(workspace)? {
         let gitignore_path = workspace.workspace_root().join(".jj").join(".gitignore");
         std::fs::write(&gitignore_path, "/*\n")
@@ -1564,11 +1495,11 @@ pub(crate) fn maybe_add_gitignore(workspace: &Workspace) -> Result<()> {
 }
 
 // must match jj-cli, so that gg and jj share an undo stack
-pub(crate) const UNDO_OP_DESC_PREFIX: &str = "undo: restore to operation ";
-pub(crate) const REDO_OP_DESC_PREFIX: &str = "redo: restore to operation ";
+pub const UNDO_OP_DESC_PREFIX: &str = "undo: restore to operation ";
+pub const REDO_OP_DESC_PREFIX: &str = "redo: restore to operation ";
 
 /// if `op` is an undo or redo (whichever `prefix` identifies), the operation it restored
-pub(crate) async fn restored_operation(
+pub async fn restored_operation(
     repo_loader: &RepoLoader,
     op: &Operation,
     prefix: &str,

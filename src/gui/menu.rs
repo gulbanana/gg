@@ -10,7 +10,7 @@ use tauri::{
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 use super::{AppState, handler};
-use gg_lib::messages::{Operand, RepoEvent, RevHeader, StoreRef};
+use crate::messages::{Operand, RepoEvent, RevHeader, StoreRef};
 
 pub fn build_main(
     app_handle: &AppHandle,

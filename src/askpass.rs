@@ -8,7 +8,7 @@
 //! Flow:
 //! 1. Worker operations spin up a named-pipe/unix-socket listener and set env
 //!    vars so that git/ssh will invoke the current binary as the askpass program.
-//! 2. Git spawns `gg` (or your binary) with the prompt as `argv[1]``. [`run_askpass`]
+//! 2. Git spawns `gg` with the prompt as `argv[1]`. [`run_askpass`]
 //!    detects `GG_ASKPASS_SOCKET`, enters client mode, and forwards the prompt via IPC.
 //! 3. The server replies `OK:<credential>` or `NO`, and the client prints to stdout
 //!    (which git reads) or exits non-zero.
@@ -34,7 +34,7 @@ use std::{
 use uuid::Uuid;
 
 /// Handle to a running askpass server. Stopped automatically on drop.
-pub(crate) struct AskpassThread {
+pub struct AskpassThread {
     pub environment: HashMap<OsString, OsString>,
     stop_flag: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
@@ -65,7 +65,7 @@ pub fn run_askpass() -> Option<Result<()>> {
 ///
 /// Failure to bind the socket is non-fatal — most operations don't need
 /// credentials, so we just return an empty environment in that case.
-pub(crate) fn serve_askpass(
+pub fn serve_askpass(
     input: Option<InputResponse>,
     prompts: Arc<Mutex<Vec<String>>>,
 ) -> AskpassThread {
@@ -166,7 +166,7 @@ fn askpass_client(socket_path: String) -> Result<()> {
 
 /// Server loop: accepts connections until `stop_flag` is set. Uses
 /// non-blocking mode so we can poll the flag between accept attempts.
-pub(crate) fn askpass_server(
+pub fn askpass_server(
     listener: Listener,
     response: Option<InputResponse>,
     prompts: Arc<Mutex<Vec<String>>>,

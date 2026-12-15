@@ -16,7 +16,6 @@ use std::thread::{self, JoinHandle};
 use anyhow::{Context, Result};
 #[cfg(any(target_os = "macos", windows))]
 use clap::Parser;
-use jj_lib::settings::UserSettings;
 use log::LevelFilter;
 #[cfg(target_os = "macos")]
 use tauri::TitleBarStyle;
@@ -30,7 +29,7 @@ use tauri::{
 use tauri_plugin_log::{Target, TargetKind};
 use tauri_plugin_window_state::StateFlags;
 
-use gg_lib::messages::{
+use crate::messages::{
     self,
     mutations::{
         AbandonRevisions, AdoptRevision, BackoutRevisions, CheckoutRevision, CloneRepository,
@@ -41,8 +40,8 @@ use gg_lib::messages::{
         RenameBookmark, RenameWorkspace, TrackBookmark, UndoOperation, UntrackBookmark,
     },
 };
-use gg_lib::state::{self, PresetScope};
-use gg_lib::worker::{Mutation, Session, SessionEvent, WorkerSession};
+use crate::state::{self, PresetScope};
+use crate::worker::{Mutation, Session, SessionEvent, WorkerSession};
 use sink::TauriSink;
 
 struct AppState {
@@ -51,9 +50,7 @@ struct AppState {
     // can't be is_focused(), because a wayland popup grab takes focus off the toplevel for
     // as long as the menu is open - exactly when we need to know who opened it
     last_focused: Arc<Mutex<Option<String>>>,
-    settings: UserSettings,
     initial_ignore_immutable: bool,
-    enable_askpass: bool,
     recent_workspaces: Mutex<Vec<String>>,
     // measured up front, because windows can be created off the main thread
     #[cfg(target_os = "macos")]
@@ -61,18 +58,11 @@ struct AppState {
 }
 
 impl AppState {
-    fn new(
-        settings: UserSettings,
-        initial_ignore_immutable: bool,
-        enable_askpass: bool,
-        recent_workspaces: Vec<String>,
-    ) -> Self {
+    fn new(initial_ignore_immutable: bool, recent_workspaces: Vec<String>) -> Self {
         Self {
             windows: Arc::new(Mutex::new(HashMap::new())),
             last_focused: Arc::new(Mutex::new(None)),
-            settings,
             initial_ignore_immutable,
-            enable_askpass,
             recent_workspaces: Mutex::new(recent_workspaces),
             #[cfg(target_os = "macos")]
             titlebar_height: crate::macos::titlebar_height(),
@@ -294,14 +284,6 @@ pub fn run_gui(options: super::RunOptions) -> Result<()> {
                     },
                 )
                 .level_for(
-                    "gg_lib",
-                    if options.debug {
-                        LevelFilter::Debug
-                    } else {
-                        LevelFilter::Warn
-                    },
-                )
-                .level_for(
                     "tao",
                     if options.debug {
                         LevelFilter::Info
@@ -360,12 +342,7 @@ pub fn run_gui(options: super::RunOptions) -> Result<()> {
             write_preset,
         ])
         .menu(move |handle| menu::build_main(handle, &recent_workspaces, &[]))
-        .manage(AppState::new(
-            options.settings,
-            options.ignore_immutable,
-            options.enable_askpass,
-            initial_recent,
-        ))
+        .manage(AppState::new(options.ignore_immutable, initial_recent))
         .setup(move |app| {
             // after tauri initialises NSApplication, set the dock icon if we're running as CLI
             #[cfg(all(target_os = "macos", not(feature = "app")))]
@@ -1107,22 +1084,17 @@ pub fn try_create_window(app_handle: &AppHandle, workspace: Option<PathBuf>) -> 
             .ok();
     }
 
-    let settings = app_state.settings.clone();
-
     // create a worker for the specified path
     let (sender, receiver) = channel();
 
     let initial_ignore_immutable = app_state.initial_ignore_immutable;
-    let enable_askpass = app_state.enable_askpass;
     let handle = window.as_ref().window();
     let window_worker = thread::spawn(move || {
         async_runtime::block_on(worker_thread(
             handle,
             receiver,
             workspace,
-            settings,
             initial_ignore_immutable,
-            enable_askpass,
         ))
     });
 
@@ -1187,24 +1159,16 @@ async fn worker_thread(
     window: Window,
     rx: std::sync::mpsc::Receiver<SessionEvent>,
     workspace: Option<PathBuf>,
-    settings: UserSettings,
     ignore_immutable: bool,
-    enable_askpass: bool,
 ) {
     log::info!("Worker started.");
 
     let progress = TauriSink::new(window.clone());
 
-    while let Err(err) = WorkerSession::new(
-        progress.clone(),
-        workspace.clone(),
-        settings.clone(),
-        ignore_immutable,
-        enable_askpass,
-    )
-    .handle_events(&rx)
-    .await
-    .context("worker")
+    while let Err(err) = WorkerSession::new(progress.clone(), workspace.clone(), ignore_immutable)
+        .handle_events(&rx)
+        .await
+        .context("worker")
     {
         log::debug!("restart worker: {err:#}");
 

@@ -754,7 +754,6 @@ fn unified_diff_hunks<'content>(
 }
 
 /// Splits `(left, right)` hunk pairs into `(left_lines, right_lines)`.
-#[allow(dead_code)]
 fn unzip_diff_hunks_to_lines<'content, I>(
     diff_hunks: I,
 ) -> (Vec<DiffTokenVec<'content>>, Vec<DiffTokenVec<'content>>)

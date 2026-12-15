@@ -5,14 +5,10 @@
 //!
 //! 1. **[`WorkerSession`]** — initial state before a repository is loaded.
 //!    Handles `OpenWorkspace`, `InitWorkspace`, and `CloneWorkspace` events.
-//! 2. **`WorkspaceSession`** (internal) — a repository is loaded and ready for
+//! 2. **[`WorkspaceSession`]** — a repository is loaded and ready for
 //!    queries and mutations.
-//! 3. **`QuerySession`** (internal) — a log query is in progress and the
+//! 3. **`QuerySession`** — a log query is in progress and the
 //!    frontend is paging through results.
-//!
-//! Callers drive the worker by sending [`SessionEvent`] messages over a
-//! standard [`std::sync::mpsc`] channel. See [`web::create_app`](crate::web::create_app)
-//! for an example of wiring this up.
 
 mod git_util;
 mod gui_util;
@@ -45,12 +41,7 @@ use git_util::AuthContext;
 pub use gui_util::WorkspaceSession;
 pub use session::{Session, SessionEvent};
 
-/// A repository-modifying operation (e.g. abandon, rebase, bookmark create).
-///
-/// Concrete mutation types live in [`crate::messages`] and are deserialized
-/// from frontend requests. This trait is effectively sealed — [`execute`](Mutation::execute)
-/// takes a `WorkspaceSession` which is not exported — so it cannot be
-/// implemented outside of this crate.
+/// A repository-modifying operation, deserialized from a frontend request.
 #[async_trait::async_trait(?Send)]
 pub trait Mutation: Debug {
     /// Human-readable name used in error messages and logging.
@@ -80,11 +71,7 @@ pub trait Mutation: Debug {
     }
 }
 
-/// Abstraction over how backend-to-frontend push events are delivered.
-///
-/// In GUI mode this wraps Tauri's event emitter; in web mode it feeds a
-/// broadcast channel that clients consume via Server-Sent Events (SSE).
-/// Provide your own implementation to integrate with a different transport.
+/// Backend-to-frontend push events: Tauri events in GUI mode, SSE in web mode.
 pub trait EventSink: Send + Sync {
     /// Emit a named event with a pre-serialized JSON payload.
     fn send(&self, event_name: &str, payload: serde_json::Value);
@@ -105,54 +92,30 @@ pub trait EventSinkExt: EventSink {
 impl<S: EventSink + ?Sized> EventSinkExt for S {}
 
 /// Initial state of the worker thread, before any repository is loaded.
-///
-/// Create one with [`WorkerSession::new`], then call
-/// [`handle_events`](Session::handle_events) in a dedicated thread to start
-/// processing [`SessionEvent`] messages. The session automatically transitions
-/// to an internal `WorkspaceSession` when it receives
-/// [`SessionEvent::OpenWorkspace`].
-///
-/// See the [crate-level docs](crate) for a usage overview.
 pub struct WorkerSession {
-    /// Override the default log page size (mainly useful in tests).
-    pub(crate) force_log_page_size: Option<usize>,
-    /// Tracks the most recently evaluated revset string for paging.
-    pub(crate) latest_query: Option<String>,
-    /// Working directory to open when no explicit path is given.
+    pub force_log_page_size: Option<usize>,
+    /// most recently evaluated revset string, for paging
+    pub latest_query: Option<String>,
+    /// opened when no explicit path is given
     pub working_directory: Option<PathBuf>,
-    /// Channel for pushing events to the frontend.
     pub sink: Arc<dyn EventSink>,
-    /// Jujutsu user settings (loaded from `jj config`).
-    pub user_settings: UserSettings,
-    /// When `true`, immutability checks on commits are skipped.
     pub ignore_immutable: bool,
-    /// When `true`, the askpass IPC server is started for git auth prompts.
-    pub enable_askpass: bool,
-    /// Where [`crate::state`] files live; `None` disables saving presets (and keeps tests hermetic).
-    pub(crate) state_dir: Option<PathBuf>,
+    /// where [`crate::state`] files live; `None` disables saving presets (and keeps tests hermetic)
+    pub state_dir: Option<PathBuf>,
 }
 
 impl WorkerSession {
-    /// Create a new worker session.
-    ///
-    /// After construction, spawn a thread and call
-    /// [`handle_events`](Session::handle_events) with the receiving end of
-    /// a [`SessionEvent`] channel.
     pub fn new(
         sink: Arc<dyn EventSink>,
         working_directory: Option<PathBuf>,
-        user_settings: UserSettings,
         ignore_immutable: bool,
-        enable_askpass: bool,
     ) -> Self {
         WorkerSession {
             force_log_page_size: None,
             latest_query: None,
             sink,
             working_directory,
-            user_settings,
             ignore_immutable,
-            enable_askpass,
             state_dir: state::state_dir(),
         }
     }
@@ -299,46 +262,43 @@ impl WorkerSession {
                 .unwrap_or_else(StringExpression::all);
 
         // perform sync git operations in with_callbacks, return the transaction for async finalization
-        let fetch_result =
-            auth_ctx.with_callbacks(Some(self.sink.clone()), self.enable_askpass, |cb, env| {
-                let mut subprocess_options = git_settings.to_subprocess_options();
-                subprocess_options.environment = env;
+        let fetch_result = auth_ctx.with_callbacks(Some(self.sink.clone()), |cb, env| {
+            let mut subprocess_options = git_settings.to_subprocess_options();
+            subprocess_options.environment = env;
 
-                let mut tx =
-                    cli_util::start_repo_transaction(&repo, workspace.workspace_name(), &[]);
-                let mut fetcher =
-                    GitFetch::new(tx.repo_mut(), subprocess_options, &import_options)?;
-                let ref_expr = GitFetchRefExpression {
-                    bookmark: StringExpression::all(),
-                    tag: tag_expr,
+            let mut tx = cli_util::start_repo_transaction(&repo, workspace.workspace_name(), &[]);
+            let mut fetcher = GitFetch::new(tx.repo_mut(), subprocess_options, &import_options)?;
+            let ref_expr = GitFetchRefExpression {
+                bookmark: StringExpression::all(),
+                tag: tag_expr,
+            };
+
+            fetcher
+                .fetch(remote_name, &ref_expr, cb, None)
+                .context("Failed to fetch from remote")?;
+
+            pollster::block_on(fetcher.import_refs()).context("Failed to import refs")?;
+
+            // find HEAD if at all possible
+            let workspace_name = workspace.workspace_name().to_owned();
+            let mut default_branch = None;
+            if let Some(bookmark_name) = Self::find_default_branch(tx.repo()) {
+                let bookmark_ref = RefNameBuf::from(bookmark_name.as_str());
+                let remote_ref = RemoteNameBuf::from("origin");
+                let symbol = RemoteRefSymbol {
+                    name: &bookmark_ref,
+                    remote: &remote_ref,
                 };
-
-                fetcher
-                    .fetch(remote_name, &ref_expr, cb, None)
-                    .context("Failed to fetch from remote")?;
-
-                pollster::block_on(fetcher.import_refs()).context("Failed to import refs")?;
-
-                // find HEAD if at all possible
-                let workspace_name = workspace.workspace_name().to_owned();
-                let mut default_branch = None;
-                if let Some(bookmark_name) = Self::find_default_branch(tx.repo()) {
-                    let bookmark_ref = RefNameBuf::from(bookmark_name.as_str());
-                    let remote_ref = RemoteNameBuf::from("origin");
-                    let symbol = RemoteRefSymbol {
-                        name: &bookmark_ref,
-                        remote: &remote_ref,
-                    };
-                    let remote_bookmark = tx.repo().view().get_remote_bookmark(symbol);
-                    if let Some(commit_id) = remote_bookmark.target.as_normal().cloned() {
-                        let commit = tx.repo().store().get_commit(&commit_id)?;
-                        pollster::block_on(tx.repo_mut().track_remote_bookmark(symbol))?;
-                        default_branch = Some((workspace_name, commit, commit_id));
-                    }
+                let remote_bookmark = tx.repo().view().get_remote_bookmark(symbol);
+                if let Some(commit_id) = remote_bookmark.target.as_normal().cloned() {
+                    let commit = tx.repo().store().get_commit(&commit_id)?;
+                    pollster::block_on(tx.repo_mut().track_remote_bookmark(symbol))?;
+                    default_branch = Some((workspace_name, commit, commit_id));
                 }
+            }
 
-                Ok::<_, Error>((tx, default_branch))
-            })?;
+            Ok::<_, Error>((tx, default_branch))
+        })?;
 
         // async finalization outside the sync closure
         let (mut tx, default_branch) = fetch_result;

@@ -9,6 +9,9 @@ This release is based on Jujutsu 0.48.
 ### Changed
 - GG state is now kept in `$XDG_STATE_HOME/gg`, or `%LOCALAPPDATA%\gg` on Windows, rather than rewriting your config files. `gg.ui.recent-workspaces` and `[gg.presets]` will be migrated automatically on first write.
 
+### Removed
+- The deprecated `gg_lib` library target. The gg-cli crate now contains only the `gg` binary.
+
 ### Fixed
 - `ui.conflict-marker-style` was ignored - conflicts were always materialised with git-style markers in the revision pane, external diff and merge tools, and hunk operations.
 - `merge.hunk-level` and `merge.same-change` were ignored when materialising conflicts.

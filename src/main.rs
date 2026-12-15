@@ -1,21 +1,25 @@
 #![cfg_attr(feature = "app", windows_subsystem = "windows")]
-// temporarily continue to use gg_lib until it's merged back in
-#![allow(deprecated)]
+// type generation builds leave out the test modules that use #[cfg(test)] helpers
+#![cfg_attr(feature = "ts-rs", allow(dead_code))]
 
+mod askpass;
+mod config;
 mod gui;
 #[cfg(target_os = "macos")]
 mod macos;
+mod messages;
+mod state;
+mod web;
 #[cfg(windows)]
 mod windows;
+mod worker;
 
 use std::path::PathBuf;
 
 #[allow(unused_imports)]
 use anyhow::{Result, anyhow};
 use clap::Parser;
-use gg_lib::config::{self, read_config};
-use gg_lib::web;
-use gg_lib::{RunOptions, askpass};
+use config::read_config;
 use jj_lib::settings::UserSettings;
 
 #[derive(clap::Subcommand, Debug)]
@@ -109,6 +113,15 @@ impl Args {
 enum LaunchMode {
     Gui,
     Web,
+}
+
+struct RunOptions {
+    context: tauri::Context<tauri::Wry>,
+    workspace: Option<PathBuf>,
+    debug: bool,
+    // spawned by another gg, which waits for "Startup complete." on stdout
+    is_child: bool,
+    ignore_immutable: bool,
 }
 
 fn default_mode(settings: &UserSettings) -> LaunchMode {
@@ -209,18 +222,13 @@ fn run_app(args: Args) -> Result<()> {
     let repo_path = config::resolve_repo_path(args.workspace().as_deref());
     let (settings, _, _) = read_config(repo_path.as_deref())?;
     let mode = args.mode().unwrap_or_else(|| default_mode(&settings));
-    let context = tauri::generate_context!();
-
-    let is_child = std::env::var_os("GG_SPAWNED").is_some();
 
     let options = RunOptions {
-        context,
-        settings,
+        context: tauri::generate_context!(),
         workspace: args.workspace(),
         debug: args.debug,
-        is_child,
+        is_child: std::env::var_os("GG_SPAWNED").is_some(),
         ignore_immutable: args.ignore_immutable,
-        enable_askpass: true,
     };
 
     match mode {

@@ -28,20 +28,12 @@ pub trait Session {
     /// The value produced when this state exits — either the next state's
     /// input or `()` for the outermost loop.
     type Transition;
-    #[allow(async_fn_in_trait)]
     async fn handle_events(self, rx: &Receiver<SessionEvent>) -> Result<Self::Transition>;
 }
 
 /// Messages sent from the frontend (or test harness) to a worker thread.
 ///
 /// Most variants carry a [`Sender`] so the caller can block on the response.
-/// In web mode, [`crate::web::create_app`] handles the wiring — it spawns the
-/// worker thread, creates the channel, and translates HTTP requests into these
-/// events. In GUI mode, the Tauri IPC handlers do the same.
-///
-/// To drive a [`WorkerSession`] yourself, create an
-/// `mpsc::channel::<SessionEvent>()`, send events on the `Sender` half, and
-/// pass the `Receiver` half to [`Session::handle_events`].
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum SessionEvent {
