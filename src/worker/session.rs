@@ -106,17 +106,6 @@ pub enum SessionEvent {
         mutation: Box<dyn Mutation + Send + Sync>,
         options: messages::mutations::MutationOptions,
     },
-    /// Read an array-valued key from jj config.
-    ReadConfigArray {
-        tx: Sender<Result<Vec<String>>>,
-        key: Vec<String>,
-    },
-    /// Write an array-valued key to jj config at the given scope.
-    WriteConfigArray {
-        scope: ConfigSource,
-        key: Vec<String>,
-        values: Vec<String>,
-    },
     /// Write a table-valued key to jj config at the given scope.
     WriteConfigTable {
         scope: ConfigSource,
@@ -154,25 +143,6 @@ impl Session for WorkerSession {
                 Ok(SessionEvent::EndSession) => return Ok(()),
                 Ok(SessionEvent::ExecuteSnapshot { tx }) => {
                     tx.send(None)?;
-                }
-                Ok(SessionEvent::ReadConfigArray { key, tx }) => {
-                    let name: ConfigNamePathBuf = key.iter().collect();
-                    tx.send(
-                        self.user_settings
-                            .config()
-                            .get_value_with(&name, |value| {
-                                value
-                                    .as_array()
-                                    .map(|values| {
-                                        values
-                                            .into_iter()
-                                            .flat_map(|v| v.as_str().map(|s| s.to_string()))
-                                            .collect::<Vec<String>>()
-                                    })
-                                    .ok_or(anyhow!("config value is not an array"))
-                            })
-                            .context("read config"),
-                    )?;
                 }
                 Ok(SessionEvent::InitWorkspace { tx, wd, colocated }) => {
                     tx.send(self.init_repository(&wd, colocated).await)?;
@@ -357,64 +327,6 @@ impl Session for WorkspaceSession<'_> {
                             })?;
                         }
                     }
-                }
-                SessionEvent::ReadConfigArray { key, tx } => {
-                    let name: ConfigNamePathBuf = key.iter().collect();
-
-                    tx.send(
-                        self.settings()
-                            .config()
-                            .get_value_with(&name, |value| {
-                                value
-                                    .as_array()
-                                    .map(|values| {
-                                        values
-                                            .into_iter()
-                                            .flat_map(|v| v.as_str().map(|s| s.to_string()))
-                                            .collect::<Vec<String>>()
-                                    })
-                                    .ok_or(anyhow!("config value is not an array"))
-                            })
-                            .context("read config"),
-                    )?;
-                }
-                SessionEvent::WriteConfigArray { scope, key, values } => {
-                    let name: ConfigNamePathBuf = key.iter().collect();
-                    let mut config_env = ConfigEnv::from_environment();
-                    let result: Result<()> = (|| {
-                        let path = match scope {
-                            ConfigSource::User => config_env
-                                .user_config_paths()
-                                // TODO: If there are multiple config paths, is there
-                                // a more intelligent way to pick one?
-                                .next()
-                                .map(|p| p.to_path_buf())
-                                .ok_or_else(|| anyhow!("No user config path found to edit")),
-                            ConfigSource::Repo => {
-                                config_env.reset_repo_path(self.workspace.repo_path());
-                                config_env
-                                    .repo_config_path(&Ui::null())
-                                    .map_err(|e| anyhow!("{e:?}"))?
-                                    .ok_or_else(|| anyhow!("No repo config path available"))
-                            }
-                            _ => Err(anyhow!("Can't get path for config source {scope:?}")),
-                        }?;
-                        let toml_array: toml_edit::Value =
-                            toml_edit::Value::Array(values.iter().collect());
-                        let mut file = jj_lib::config::ConfigFile::load_or_empty(scope, &path)?;
-                        file.set_value(&name, toml_array)?;
-                        file.save()?;
-                        Ok(())
-                    })();
-
-                    if let Err(err) = result {
-                        log::warn!("Failed to write config array: {err:#}");
-                    }
-
-                    let (settings, aliases_map, fileset_aliases_map) =
-                        read_config(Some(self.workspace.repo_path()))?;
-                    self.reload_config(settings, aliases_map, fileset_aliases_map)
-                        .await?;
                 }
                 SessionEvent::WriteConfigTable { scope, key, values } => {
                     let name: ConfigNamePathBuf = key.iter().collect();
