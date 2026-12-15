@@ -94,6 +94,7 @@ pub(crate) struct OperationData {
     ref_index: OnceCell<Rc<RefIndex>>,
     workspace_index: OnceCell<HashMap<CommitId, String>>,
     prefix_context: IdPrefixContext,
+    prefix_context_usable: OnceCell<bool>,
 }
 
 #[derive(Debug, Error)]
@@ -763,21 +764,45 @@ impl WorkspaceSession<'_> {
         self.env.revset_parse_context()
     }
 
-    // the prefix context caches this itself, but the way it does so is not convenient for us - you need a fallible method and the &dyn Repo
+    /// like jj-cli, a short-prefixes revset that can't be resolved (often because it fell back to
+    /// `revsets.log`) degrades to disambiguating against the whole repo rather than failing
+    fn prefix_context(&self) -> Option<&IdPrefixContext> {
+        let usable = *self.operation.prefix_context_usable.get_or_init(|| {
+            match self
+                .operation
+                .prefix_context
+                .populate(self.repo())
+                .block_on()
+            {
+                Ok(_) => true,
+                Err(err) => {
+                    log::warn!("Failed to load short-prefixes index: {err}");
+                    false
+                }
+            }
+        });
+        usable.then_some(&self.operation.prefix_context)
+    }
+
     fn prefix_index(&self) -> IdPrefixIndex<'_> {
-        self.operation
-            .prefix_context
-            .populate(self.repo())
-            .block_on()
-            .expect("prefix context disambiguate_within()")
+        match self.prefix_context() {
+            Some(context) => context
+                .populate(self.repo())
+                .block_on()
+                .expect("populate() caches its first success"),
+            None => IdPrefixIndex::empty(),
+        }
     }
 
     fn resolver(&self) -> revset::SymbolResolver<'_> {
-        revset::SymbolResolver::new(
+        let resolver = revset::SymbolResolver::new(
             self.operation.repo.as_ref(),
             &([] as [Box<dyn SymbolResolverExtension>; 0]),
-        )
-        .with_id_prefix_context(&self.operation.prefix_context)
+        );
+        match self.prefix_context() {
+            Some(context) => resolver.with_id_prefix_context(context),
+            None => resolver,
+        }
     }
 
     fn ref_index(&self) -> &Rc<RefIndex> {
@@ -1486,6 +1511,7 @@ impl OperationData {
             ref_index: OnceCell::default(),
             workspace_index: OnceCell::default(),
             prefix_context: env.new_id_prefix_context(),
+            prefix_context_usable: OnceCell::default(),
         }
     }
 
