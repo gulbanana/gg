@@ -38,6 +38,7 @@ impl Default for WorkerSession {
             sink: Arc::new(NoProgress),
             ignore_immutable: false,
             enable_askpass: false,
+            state_dir: None,
         }
     }
 }

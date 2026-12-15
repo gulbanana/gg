@@ -65,6 +65,7 @@ use super::{WorkerSession, git_util::get_git_remote_names};
 use crate::{
     config::{self, GGSettings, read_config},
     messages::{self, *},
+    state,
 };
 
 /// Loaded state of the worker thread, with borrowed JJ data.
@@ -174,6 +175,7 @@ impl WorkspaceSession<'_> {
     }
 
     /// reloads the workspace with new config, staying at the current operation
+    #[cfg(test)]
     pub(crate) async fn reload_config(
         &mut self,
         settings: UserSettings,
@@ -840,23 +842,12 @@ impl WorkspaceSession<'_> {
         let default_revset =
             config::read_log_revset(self.settings(), self.env.revset_aliases_map());
 
-        let mut query_choices = HashMap::new();
+        let mut query_choices = state::read_presets(
+            self.session.state_dir.as_deref(),
+            self.workspace.repo_path(),
+            config::read_preset_choices(self.settings().config()),
+        );
         query_choices.insert("default".to_string(), default_revset.clone());
-
-        let preset_choices = config::read_preset_choices(self.settings().config());
-        if preset_choices.is_empty() {
-            query_choices.insert(
-                "tracked-bookmarks".to_string(),
-                "@ | ancestors(bookmarks(), 5)".to_string(),
-            );
-            query_choices.insert(
-                "remote-bookmarks".to_string(),
-                "@ | ancestors(remote_bookmarks(), 5)".to_string(),
-            );
-            query_choices.insert("all-revisions".to_string(), "all()".to_string());
-        } else {
-            query_choices.extend(preset_choices);
-        }
 
         let latest_query = self
             .session

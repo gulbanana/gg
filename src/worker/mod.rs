@@ -40,6 +40,7 @@ use jj_lib::workspace::{DefaultWorkspaceLoaderFactory, Workspace, WorkspaceLoade
 use serde::Serialize;
 
 use crate::messages::mutations::{MutationOptions, MutationResult};
+use crate::state;
 use git_util::AuthContext;
 pub use gui_util::WorkspaceSession;
 pub use session::{Session, SessionEvent};
@@ -127,6 +128,8 @@ pub struct WorkerSession {
     pub ignore_immutable: bool,
     /// When `true`, the askpass IPC server is started for git auth prompts.
     pub enable_askpass: bool,
+    /// Where [`crate::state`] files live; `None` disables saving presets (and keeps tests hermetic).
+    pub(crate) state_dir: Option<PathBuf>,
 }
 
 impl WorkerSession {
@@ -150,6 +153,7 @@ impl WorkerSession {
             user_settings,
             ignore_immutable,
             enable_askpass,
+            state_dir: state::state_dir(),
         }
     }
 

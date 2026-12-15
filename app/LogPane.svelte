@@ -232,16 +232,6 @@
     $: isDeletable =
         !isCustom && presets.some((p) => !p.separator && p.value === entered_query && p.label !== "Default");
 
-    function writePresets() {
-        let values: Record<string, string> = {};
-        for (let [key, value] of Object.entries(query_choices)) {
-            if (key !== "default") {
-                values[key] = value;
-            }
-        }
-        trigger("write_config_table", { scope: "repo", key: ["gg", "presets"], values });
-    }
-
     function toKebabCase(text: string): string {
         return text
             .trim()
@@ -259,7 +249,7 @@
 
         query_choices[name] = entered_query;
         query_choices = query_choices;
-        writePresets();
+        trigger("write_preset", { scope: "repo", name, value: entered_query });
     }
 
     function handleDeletePreset() {
@@ -271,7 +261,7 @@
         delete query_choices[keyToDelete];
         query_choices = query_choices;
         entered_query = query_choices["default"] ?? "";
-        writePresets();
+        trigger("write_preset", { scope: "repo", name: keyToDelete, value: null });
         reloadLog();
     }
 

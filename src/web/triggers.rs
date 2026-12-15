@@ -1,12 +1,10 @@
 //! Typed handlers for web mode triggers
 
-use std::collections::HashMap;
-
 use super::state::AppState;
 use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
-use jj_lib::config::ConfigSource;
 use serde::Deserialize;
 
+use crate::state::PresetScope;
 use crate::worker::SessionEvent;
 
 pub fn router() -> Router<AppState> {
@@ -14,7 +12,7 @@ pub fn router() -> Router<AppState> {
         .route("/heartbeat", post(heartbeat))
         .route("/begin_shutdown", post(begin_shutdown))
         .route("/end_shutdown", post(end_shutdown))
-        .route("/write_config_table", post(write_config_table))
+        .route("/write_preset", post(write_preset))
 }
 
 #[derive(Deserialize)]
@@ -38,27 +36,20 @@ async fn end_shutdown(State(state): State<AppState>, Json(body): Json<Beacon>) -
 }
 
 #[derive(Deserialize)]
-struct WriteConfigTableRequest {
-    #[allow(dead_code)]
-    client_id: String,
-    scope: String,
-    key: Vec<String>,
-    values: HashMap<String, String>,
+struct WritePresetRequest {
+    scope: PresetScope,
+    name: String,
+    value: Option<String>,
 }
 
-async fn write_config_table(
+async fn write_preset(
     State(state): State<AppState>,
-    Json(body): Json<WriteConfigTableRequest>,
+    Json(body): Json<WritePresetRequest>,
 ) -> StatusCode {
-    let config_scope = match body.scope.as_str() {
-        "user" => ConfigSource::User,
-        "repo" => ConfigSource::Repo,
-        _ => return StatusCode::BAD_REQUEST,
-    };
-    match state.worker_tx.send(SessionEvent::WriteConfigTable {
-        scope: config_scope,
-        key: body.key,
-        values: body.values,
+    match state.worker_tx.send(SessionEvent::WritePreset {
+        scope: body.scope,
+        name: body.name,
+        value: body.value,
     }) {
         Ok(()) => StatusCode::OK,
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR,

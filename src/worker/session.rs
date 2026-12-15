@@ -1,5 +1,4 @@
 use std::{
-    collections::HashMap,
     panic::AssertUnwindSafe,
     path::PathBuf,
     sync::mpsc::{Receiver, Sender},
@@ -7,9 +6,6 @@ use std::{
 
 use anyhow::{Context, Result, anyhow};
 use futures_util::FutureExt;
-use jj_cli::config::ConfigEnv;
-use jj_cli::ui::Ui;
-use jj_lib::config::{ConfigNamePathBuf, ConfigSource};
 
 use super::{
     Mutation, WorkerSession,
@@ -18,8 +14,9 @@ use super::{
 };
 
 use crate::{
-    config::{GGSettings, read_config},
+    config::{self, GGSettings},
     messages,
+    state::{self, PresetScope},
 };
 
 /// A state in the worker thread's event loop.
@@ -106,11 +103,11 @@ pub enum SessionEvent {
         mutation: Box<dyn Mutation + Send + Sync>,
         options: messages::mutations::MutationOptions,
     },
-    /// Write a table-valued key to jj config at the given scope.
-    WriteConfigTable {
-        scope: ConfigSource,
-        key: Vec<String>,
-        values: HashMap<String, String>,
+    /// Save a log pane preset to GG's state, or delete it if `value` is `None`.
+    WritePreset {
+        scope: PresetScope,
+        name: String,
+        value: Option<String>,
     },
 }
 
@@ -328,43 +325,21 @@ impl Session for WorkspaceSession<'_> {
                         }
                     }
                 }
-                SessionEvent::WriteConfigTable { scope, key, values } => {
-                    let name: ConfigNamePathBuf = key.iter().collect();
-                    let mut config_env = ConfigEnv::from_environment();
-                    let result: Result<()> = (|| {
-                        let path = match scope {
-                            ConfigSource::User => config_env
-                                .user_config_paths()
-                                .next()
-                                .map(|p| p.to_path_buf())
-                                .ok_or_else(|| anyhow!("No user config path found to edit")),
-                            ConfigSource::Repo => {
-                                config_env.reset_repo_path(self.workspace.repo_path());
-                                config_env
-                                    .repo_config_path(&Ui::null())
-                                    .map_err(|e| anyhow!("{e:?}"))?
-                                    .ok_or_else(|| anyhow!("No repo config path available"))
-                            }
-                            _ => Err(anyhow!("Can't get path for config source {scope:?}")),
-                        }?;
-                        let mut table = toml_edit::InlineTable::new();
-                        for (k, v) in &values {
-                            table.insert(k, v.as_str().into());
-                        }
-                        let mut file = jj_lib::config::ConfigFile::load_or_empty(scope, &path)?;
-                        file.set_value(&name, toml_edit::Value::InlineTable(table))?;
-                        file.save()?;
-                        Ok(())
-                    })();
-
+                SessionEvent::WritePreset { scope, name, value } => {
+                    let result = match &self.session.state_dir {
+                        Some(dir) => state::write_preset(
+                            dir,
+                            self.workspace.repo_path(),
+                            config::read_preset_choices(self.settings().config()),
+                            scope,
+                            &name,
+                            value,
+                        ),
+                        None => Err(anyhow!("no state directory available")),
+                    };
                     if let Err(err) = result {
-                        log::warn!("Failed to write config table: {err:#}");
+                        log::warn!("Failed to save preset {name}: {err:#}");
                     }
-
-                    let (settings, aliases_map, fileset_aliases_map) =
-                        read_config(Some(self.workspace.repo_path()))?;
-                    self.reload_config(settings, aliases_map, fileset_aliases_map)
-                        .await?;
                 }
             };
         }

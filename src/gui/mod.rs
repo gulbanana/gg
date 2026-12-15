@@ -16,7 +16,6 @@ use std::thread::{self, JoinHandle};
 use anyhow::{Context, Result};
 #[cfg(any(target_os = "macos", windows))]
 use clap::Parser;
-use jj_lib::config::ConfigSource;
 use jj_lib::settings::UserSettings;
 use log::LevelFilter;
 #[cfg(target_os = "macos")]
@@ -42,7 +41,7 @@ use gg_lib::messages::{
         RenameBookmark, RenameWorkspace, TrackBookmark, UndoOperation, UntrackBookmark,
     },
 };
-use gg_lib::state;
+use gg_lib::state::{self, PresetScope};
 use gg_lib::worker::{Mutation, Session, SessionEvent, WorkerSession};
 use sink::TauriSink;
 
@@ -358,7 +357,7 @@ pub fn run_gui(options: super::RunOptions) -> Result<()> {
             rename_workspace,
             undo_operation,
             redo_operation,
-            write_config_table,
+            write_preset,
         ])
         .menu(move |handle| menu::build_main(handle, &recent_workspaces, &[]))
         .manage(AppState::new(
@@ -1020,31 +1019,17 @@ fn redo_operation(
 }
 
 #[tauri::command(async)]
-fn write_config_table(
+fn write_preset(
     window: Window,
     app_state: State<AppState>,
-    scope: String,
-    key: Vec<String>,
-    values: HashMap<String, String>,
+    scope: PresetScope,
+    name: String,
+    value: Option<String>,
 ) -> Result<(), InvokeError> {
-    let session_tx = app_state.get_session(window.label());
-    let config_scope = match scope.as_str() {
-        "user" => ConfigSource::User,
-        "repo" => ConfigSource::Repo,
-        _ => {
-            return Err(InvokeError::from_anyhow(anyhow::anyhow!(
-                "Invalid config scope"
-            )));
-        }
-    };
-    session_tx
-        .send(SessionEvent::WriteConfigTable {
-            scope: config_scope,
-            key,
-            values,
-        })
-        .map_err(InvokeError::from_error)?;
-    Ok(())
+    app_state
+        .get_session(window.label())
+        .send(SessionEvent::WritePreset { scope, name, value })
+        .map_err(InvokeError::from_error)
 }
 
 pub fn try_create_window(app_handle: &AppHandle, workspace: Option<PathBuf>) -> Result<()> {

@@ -4,12 +4,12 @@ use crate::{
         RepoConfig, RepoStatus, RevSet,
         queries::{LogPage, RevsResult},
     },
+    state::PresetScope,
     worker::{Session, SessionEvent, WorkerSession},
 };
 use anyhow::{Context, Result};
 use assert_matches::assert_matches;
-use jj_lib::config::ConfigSource;
-use std::{collections::HashMap, path::PathBuf, sync::mpsc::channel};
+use std::{path::PathBuf, sync::mpsc::channel};
 
 #[tokio::test]
 async fn start_and_stop() -> Result<()> {
@@ -402,25 +402,27 @@ async fn query_revs_not_found() -> Result<()> {
 }
 
 #[tokio::test]
-async fn config_write_table() -> Result<()> {
+async fn write_preset() -> Result<()> {
     let repo = mkrepo();
+    let state_dir = tempfile::tempdir()?;
 
     let (tx, rx) = channel::<SessionEvent>();
     let (tx_load, rx_load) = channel::<Result<RepoConfig>>();
     let (tx_reload, rx_reload) = channel::<Result<RepoConfig>>();
 
-    let mut values = HashMap::new();
-    values.insert("my-preset".to_string(), "trunk()..".to_string());
-    values.insert("wip".to_string(), "description(exact:\"\")".to_string());
-
     tx.send(SessionEvent::OpenWorkspace {
         tx: tx_load,
         wd: Some(repo.path().to_owned()),
     })?;
-    tx.send(SessionEvent::WriteConfigTable {
-        scope: ConfigSource::Repo,
-        key: vec!["gg".into(), "presets".into()],
-        values,
+    tx.send(SessionEvent::WritePreset {
+        scope: PresetScope::Repo,
+        name: "my-preset".into(),
+        value: Some("trunk()..".into()),
+    })?;
+    tx.send(SessionEvent::WritePreset {
+        scope: PresetScope::Repo,
+        name: "all-revisions".into(),
+        value: None,
     })?;
     tx.send(SessionEvent::OpenWorkspace {
         tx: tx_reload,
@@ -428,14 +430,29 @@ async fn config_write_table() -> Result<()> {
     })?;
     tx.send(SessionEvent::EndSession)?;
 
-    WorkerSession::default().handle_events(&rx).await?;
+    let session = WorkerSession {
+        state_dir: Some(state_dir.path().to_owned()),
+        ..Default::default()
+    };
+    session.handle_events(&rx).await?;
 
     _ = rx_load.recv()??;
     let config = rx_reload.recv()??;
     assert_matches!(config, RepoConfig::Workspace { query_choices, .. } => {
         assert_eq!(query_choices.get("my-preset").map(|s| s.as_str()), Some("trunk().."));
-        assert_eq!(query_choices.get("wip").map(|s| s.as_str()), Some("description(exact:\"\")"));
+        // built-ins survive a save, and can be deleted
+        assert!(query_choices.contains_key("tracked-bookmarks"));
+        assert!(!query_choices.contains_key("all-revisions"));
     });
+
+    // presets are state, so config files stay untouched
+    let repo_config = repo.path().join(".jj").join("repo").join("config.toml");
+    assert!(
+        !std::fs::read_to_string(repo_config)
+            .unwrap_or_default()
+            .contains("presets")
+    );
+    assert!(state_dir.path().join("presets.json").exists());
 
     Ok(())
 }
