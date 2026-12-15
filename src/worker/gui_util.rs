@@ -26,15 +26,18 @@ use jj_frontend::{
 use jj_lib::{
     backend::{BackendError, ChangeId, CommitId},
     commit::Commit,
+    conflicts::ConflictMaterializeOptions,
     default_backend_factories,
     default_index::DefaultReadonlyIndex,
     file_util,
+    files::{FileMergeHunkLevel, MergeOptions},
     fileset::{self, FilesetAliasesMap, FilesetDiagnostics},
     git::{self, GitSettings, GitSubprocessOptions, REMOTE_NAME_FOR_LOCAL_GIT_REPO},
     git_backend::GitBackend,
     gitignore::GitIgnoreFile,
     id_prefix::{IdPrefixContext, IdPrefixIndex},
     matchers::{Matcher, NothingMatcher},
+    merge::SameChange,
     object_id::ObjectId,
     op_heads_store,
     op_store::OperationId,
@@ -152,6 +155,18 @@ impl WorkspaceSession<'_> {
 
     pub(crate) fn settings(&self) -> &UserSettings {
         self.env.settings()
+    }
+
+    /// hunks are diffed against materialized conflicts, so queries and mutations must agree on this
+    pub(crate) fn conflict_materialize_options(&self) -> ConflictMaterializeOptions {
+        ConflictMaterializeOptions {
+            marker_style: self.env.conflict_marker_style(),
+            marker_len: None,
+            merge: MergeOptions {
+                hunk_level: FileMergeHunkLevel::Line,
+                same_change: SameChange::Accept,
+            },
+        }
     }
 
     fn is_colocated(&self) -> bool {

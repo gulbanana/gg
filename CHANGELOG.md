@@ -6,6 +6,9 @@ This release is based on Jujutsu 0.48.
 ### Changed
 - GG now uses JJ's new `jj-frontend` crate, sharing more code with the CLI.
 
+### Fixed
+- `ui.conflict-marker-style` was ignored - conflicts were always materialised with git-style markers in the revision pane, external diff and merge tools, and hunk operations.
+
 ## [0.46.0](releases/tag/v0.46.0)
 This release is based on Jujutsu 0.46.
 
