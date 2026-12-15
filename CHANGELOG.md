@@ -1,6 +1,6 @@
 # GG Changelog
 
-## [Unreleased]
+## [0.48.0](releases/tag/v0.48.0)
 This release is based on Jujutsu 0.48.
 
 ### Added
