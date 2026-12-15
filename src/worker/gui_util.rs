@@ -30,14 +30,12 @@ use jj_lib::{
     default_backend_factories,
     default_index::DefaultReadonlyIndex,
     file_util,
-    files::{FileMergeHunkLevel, MergeOptions},
     fileset::{self, FilesetAliasesMap, FilesetDiagnostics},
     git::{self, GitSettings, GitSubprocessOptions, REMOTE_NAME_FOR_LOCAL_GIT_REPO},
     git_backend::GitBackend,
     gitignore::GitIgnoreFile,
     id_prefix::{IdPrefixContext, IdPrefixIndex},
     matchers::{Matcher, NothingMatcher},
-    merge::SameChange,
     object_id::ObjectId,
     op_heads_store,
     op_store::OperationId,
@@ -162,10 +160,7 @@ impl WorkspaceSession<'_> {
         ConflictMaterializeOptions {
             marker_style: self.env.conflict_marker_style(),
             marker_len: None,
-            merge: MergeOptions {
-                hunk_level: FileMergeHunkLevel::Line,
-                same_change: SameChange::Accept,
-            },
+            merge: self.repo().store().merge_options().clone(),
         }
     }
 

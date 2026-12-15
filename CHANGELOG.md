@@ -8,6 +8,7 @@ This release is based on Jujutsu 0.48.
 
 ### Fixed
 - `ui.conflict-marker-style` was ignored - conflicts were always materialised with git-style markers in the revision pane, external diff and merge tools, and hunk operations.
+- `merge.hunk-level` and `merge.same-change` were ignored when materialising conflicts.
 
 ## [0.46.0](releases/tag/v0.46.0)
 This release is based on Jujutsu 0.46.
