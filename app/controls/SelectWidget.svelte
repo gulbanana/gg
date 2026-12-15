@@ -88,6 +88,8 @@
             display: block;
             width: 6px;
             height: 6px;
+            /* webkit's ua style pads the icon inline, stretching the box into a lopsided chevron */
+            padding: 0;
             border-right: 2px solid currentColor;
             border-bottom: 2px solid currentColor;
             transform: rotate(45deg);
