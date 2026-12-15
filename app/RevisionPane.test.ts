@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { render, fireEvent } from "@testing-library/svelte";
 import type { RevsResult } from "./messages/RevsResult";
+import type { RepoConfig } from "./messages/RepoConfig";
 import { setupMocks, cleanupMocks } from "./mocks";
 
 function createMockRevs(
@@ -132,5 +133,50 @@ describe("RevisionPane", () => {
         });
 
         expect(second.container.querySelector("textarea")?.value).toBe("Other message");
+    });
+
+    it("reflows the selected lines on Alt+Q", async () => {
+        let { default: RevisionPane } = await import("./RevisionPane.svelte");
+        let { repoConfigEvent } = await import("./stores");
+        repoConfigEvent.set({ type: "Workspace", description_wrap: 12 } as RepoConfig);
+
+        let { container } = render(RevisionPane, {
+            props: { revs: createMockRevs("deadbeef1234", "abc123def456", "subject\n\none two three four") },
+        });
+        let textarea = container.querySelector("textarea")!;
+        textarea.focus();
+        textarea.setSelectionRange(9, 12);
+        await fireEvent.keyDown(textarea, { key: "œ", code: "KeyQ", altKey: true });
+
+        expect(textarea.value).toBe("subject\n\none two\nthree four");
+        repoConfigEvent.set({ type: "Initial" });
+    });
+
+    it("does not reflow a line whose newline is the only part selected", async () => {
+        let { default: RevisionPane } = await import("./RevisionPane.svelte");
+        let { repoConfigEvent } = await import("./stores");
+        repoConfigEvent.set({ type: "Workspace", description_wrap: 72 } as RepoConfig);
+
+        let { container } = render(RevisionPane, {
+            props: { revs: createMockRevs("deadbeef1234", "fff000111222", "subject\nbody one\nbody two") },
+        });
+        let textarea = container.querySelector("textarea")!;
+        textarea.focus();
+        textarea.setSelectionRange(7, 24);
+        await fireEvent.keyDown(textarea, { key: "œ", code: "KeyQ", altKey: true });
+
+        expect(textarea.value).toBe("subject\nbody one body two");
+        repoConfigEvent.set({ type: "Initial" });
+    });
+
+    it("leaves Alt+Q to type normally when nothing is selected", async () => {
+        let { default: RevisionPane } = await import("./RevisionPane.svelte");
+
+        let { container } = render(RevisionPane, { props: { revs: createMockRevs() } });
+        let textarea = container.querySelector("textarea")!;
+        textarea.focus();
+        textarea.setSelectionRange(4, 4);
+
+        expect(await fireEvent.keyDown(textarea, { key: "œ", code: "KeyQ", altKey: true })).toBe(true);
     });
 });
