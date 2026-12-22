@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use futures_util::TryStreamExt;
 use indexmap::IndexMap;
 use itertools::Itertools;
+use jj_cli::text_util;
 use jj_lib::{
     backend::CommitId,
     commit::{Commit, conflict_label_for_commits},
@@ -357,7 +358,9 @@ impl Mutation for DescribeRevision {
             precondition!("Revision {} is immutable", self.id.change.prefix);
         }
 
-        if self.new_description == described.description() && !self.reset_author {
+        let new_description = text_util::complete_newline(self.new_description.trim_matches('\n'));
+
+        if new_description == described.description() && !self.reset_author {
             return Ok(MutationResult::Unchanged);
         }
 
@@ -382,7 +385,7 @@ impl Mutation for DescribeRevision {
             .repo_mut()
             .rewrite_commit(&described)
             .await
-            .set_description(self.new_description);
+            .set_description(new_description);
 
         if self.reset_author {
             let new_author = commit_builder.committer().clone();
@@ -945,6 +948,62 @@ mod tests {
 
         let header = queries::query_revision(&ws, &revs::working_copy())?.expect("exists");
         assert_eq!(header.description.lines[0], "wip");
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn describe_revision_normalizes_newlines() -> Result<()> {
+        let repo = mkrepo();
+
+        let mut session = WorkerSession::default();
+        let mut ws = session.load_workspace(repo.path()).await?;
+
+        for (input, expected) in [
+            ("none", "none\n"),
+            ("one\n", "one\n"),
+            ("many\n\n\n", "many\n"),
+            ("\n\nleading", "leading\n"),
+            ("subject\n\nbody\n\n", "subject\n\nbody\n"),
+            ("\n\n", ""),
+        ] {
+            let result = DescribeRevision {
+                id: revs::working_copy(),
+                new_description: input.to_owned(),
+                reset_author: false,
+            }
+            .execute_unboxed(&mut ws)
+            .await?;
+            assert_matches!(result, MutationResult::Updated { .. });
+
+            let described = get_by_chid(&ws, &revs::working_copy())?;
+            assert_eq!(described.description(), expected);
+        }
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn describe_revision_ignores_newline_only_edits() -> Result<()> {
+        let repo = mkrepo();
+
+        let mut session = WorkerSession::default();
+        let mut ws = session.load_workspace(repo.path()).await?;
+
+        for (input, updated) in [("wip", true), ("wip", false), ("wip\n\n", false)] {
+            let result = DescribeRevision {
+                id: revs::working_copy(),
+                new_description: input.to_owned(),
+                reset_author: false,
+            }
+            .execute_unboxed(&mut ws)
+            .await?;
+            if updated {
+                assert_matches!(result, MutationResult::Updated { .. });
+            } else {
+                assert_matches!(result, MutationResult::Unchanged);
+            }
+        }
 
         Ok(())
     }

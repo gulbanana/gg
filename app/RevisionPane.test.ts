@@ -34,7 +34,7 @@ function createMockRevs(
         headers: [
             {
                 id: mockId,
-                description: { lines: [description] },
+                description: { lines: description.split("\n") },
                 author: {
                     email: "test@example.com",
                     name: "Test User",
@@ -132,5 +132,47 @@ describe("RevisionPane", () => {
         });
 
         expect(second.container.querySelector("textarea")?.value).toBe("Other message");
+    });
+
+    it("is clean after saving, regardless of surrounding newlines", async () => {
+        const { default: RevisionPane } = await import("./RevisionPane.svelte");
+
+        for (let typed of ["desc", "desc\n", "desc\n\n", "\ndesc"]) {
+            let { container, rerender, unmount } = render(RevisionPane, {
+                props: { revs: createMockRevs("deadbeef1234", "abc123def456", "") },
+            });
+            let describeButton = () =>
+                [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Describe"))!;
+
+            let textarea = container.querySelector("textarea")!;
+            textarea.value = typed;
+            await fireEvent.input(textarea);
+            expect(describeButton().disabled).toBe(false);
+
+            await rerender({ revs: createMockRevs("feed5678abcd", "abc123def456", "desc\n") });
+            expect(describeButton().disabled).toBe(true);
+
+            // no longer a draft, so external changes show up
+            await rerender({ revs: createMockRevs("cafe5678abcd", "abc123def456", "external\n") });
+            expect(textarea.value).toBe("external");
+            unmount();
+        }
+    });
+
+    it("keeps a trailing newline while typing", async () => {
+        const { default: RevisionPane } = await import("./RevisionPane.svelte");
+
+        let { container, rerender } = render(RevisionPane, {
+            props: { revs: createMockRevs("deadbeef1234", "abc123def456", "desc\n") },
+        });
+        let textarea = container.querySelector("textarea")!;
+        expect(textarea.value).toBe("desc");
+
+        textarea.value = "desc\n";
+        await fireEvent.input(textarea);
+        expect(textarea.value).toBe("desc\n");
+
+        await rerender({ revs: createMockRevs("feed5678abcd", "abc123def456", "desc\n") });
+        expect(textarea.value).toBe("desc\n");
     });
 });

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use itertools::Itertools;
+use jj_cli::text_util;
 use jj_lib::{
     backend::{CommitId, CopyId, FileId, TreeValue},
     commit::{Commit, conflict_label_for_commits},
@@ -749,6 +750,8 @@ fn combine_messages(sources: &[&Commit], destination: &Commit, abandon_source: b
         let descriptions: Vec<_> = std::iter::once(destination.description())
             .chain(sources.iter().map(|c| c.description()))
             .filter(|d| !d.is_empty())
+            // older GG versions wrote unterminated descriptions, which would run together
+            .map(text_util::complete_newline)
             .collect();
         descriptions.join("\n")
     } else {
@@ -850,6 +853,48 @@ mod tests {
         let to_rev = query_by_id(&ws, revs::working_copy()).await?;
         assert_matches!(from_rev, RevsResult::Detail { changes, .. } if changes.len() == 1);
         assert_matches!(to_rev, RevsResult::Detail { changes, .. } if changes.len() == 1);
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn move_changes_combines_unterminated_descriptions() -> Result<()> {
+        let repo = mkrepo();
+
+        let mut session = WorkerSession::default();
+        let mut ws = session.load_workspace(repo.path()).await?;
+
+        // bypass DescribeRevision, which would terminate the descriptions
+        let mut tx = ws.start_transaction().await?;
+        let to = get_by_chid(&ws, &revs::working_copy())?;
+        let to = tx
+            .repo_mut()
+            .rewrite_commit(&to)
+            .await
+            .set_description("destination")
+            .write()
+            .await?;
+        let from = tx
+            .repo_mut()
+            .new_commit(vec![to.id().clone()], to.tree())
+            .set_description("source")
+            .write()
+            .await?;
+        ws.finish_transaction(tx, "write unterminated descriptions")
+            .await?;
+
+        let from_id = ws.format_id(&from);
+        let result = MoveChanges {
+            from: RevSet::singleton(from_id),
+            to_id: ws.format_id(&to).commit,
+            paths: vec![],
+        }
+        .execute_unboxed(&mut ws)
+        .await?;
+        assert_matches!(result, MutationResult::Updated { .. });
+
+        let combined = get_by_chid(&ws, &revs::working_copy())?;
+        assert_eq!(combined.description(), "destination\n\nsource\n");
 
         Ok(())
     }

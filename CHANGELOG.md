@@ -1,5 +1,10 @@
 # GG Changelog
 
+## [Unreleased]
+
+### Added
+- Trailing newlines after change descriptions/commit messages are collapsed like in `jj describe`'s interactive mode.
+
 ## [0.48.0](releases/tag/v0.48.0)
 This release is based on Jujutsu 0.48.
 

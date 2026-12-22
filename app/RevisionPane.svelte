@@ -35,7 +35,7 @@
 
     // debounce for change detection
     $: changeKey = revs.headers.map((h) => `${h.id.change.hex}/${h.id.change.offset ?? ""}`).join(",");
-    $: incomingDescription = revs.headers[revs.headers.length - 1].description.lines.join("\n");
+    $: incomingDescription = trimNewlines(revs.headers[revs.headers.length - 1].description.lines.join("\n"));
 
     // editable description for single-revision mode, stored for the current chid
     let editableDescription = "";
@@ -45,15 +45,22 @@
         if (changeKey !== lastChangeKey) {
             let draft = get(descriptionDraft); // $ would reenter when saving
             editableDescription = draft?.changeKey === changeKey ? draft.text : incomingDescription;
-        } else if (editableDescription === baselineDescription) {
+        } else if (
+            incomingDescription !== baselineDescription && // editableDescription would interfere with typing
+            trimNewlines(editableDescription) === baselineDescription
+        ) {
             editableDescription = incomingDescription;
         }
         lastChangeKey = changeKey;
         baselineDescription = incomingDescription;
     }
-    $: descriptionChanged = editableDescription !== baselineDescription;
+    $: descriptionChanged = trimNewlines(editableDescription) !== baselineDescription;
     $: descriptionDraft.set(descriptionChanged ? { changeKey, text: editableDescription } : null);
     let resetAuthor = false;
+    // the backend normalises leading and trailing newlines, so they don't count as edits
+    function trimNewlines(text: string): string {
+        return text.replace(/^\n+|\n+$/g, "");
+    }
     function updateDescription() {
         mutator.onDescribe(editableDescription, resetAuthor);
     }
