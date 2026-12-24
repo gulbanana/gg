@@ -7,10 +7,13 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use jj_lib::git::{GitProgress, GitSidebandLineTerminator, GitSubprocessCallback};
+use jj_lib::{
+    git::{GitProgress, GitSidebandLineTerminator, GitSubprocessCallback},
+    ref_name::RemoteName,
+};
 
 use crate::{
-    askpass::serve_askpass,
+    askpass::{credential_key, serve_askpass},
     messages::{
         InputField, InputRequest, InputResponse, MultilineString, mutations::MutationResult,
     },
@@ -19,6 +22,7 @@ use crate::{
 
 pub struct AuthContext {
     input: Option<InputResponse>,
+    current_remote_name: String,
     prompts: Arc<Mutex<Vec<String>>>,
 }
 
@@ -88,17 +92,29 @@ impl AuthContext {
     pub fn new(input: Option<InputResponse>) -> Self {
         Self {
             input,
+            current_remote_name: String::new(),
             prompts: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
     pub fn with_callbacks<T>(
         &mut self,
+        remote_name: &RemoteName,
         sink: Option<Arc<dyn crate::worker::EventSink>>,
         f: impl FnOnce(&mut SinkSubprogressCallback, HashMap<OsString, OsString>) -> T,
     ) -> T {
+        // anything left over is from a remote that managed without an answer
+        self.prompts.lock().unwrap().clear();
+
         let mut callback = SinkSubprogressCallback(sink);
-        let askpass_handle = serve_askpass(self.input.clone(), Arc::clone(&self.prompts));
+        self.current_remote_name = remote_name.as_str().to_owned();
+
+        let askpass_handle = serve_askpass(
+            &self.current_remote_name,
+            self.input.clone(),
+            Arc::clone(&self.prompts),
+        );
+
         f(&mut callback, askpass_handle.environment.clone())
     }
 
@@ -110,11 +126,12 @@ impl AuthContext {
             },
             _ => MutationResult::InputRequired {
                 request: InputRequest {
-                    title: String::from("Git Authentication"),
+                    title: format!("Git Authentication: {}", self.current_remote_name),
                     detail: String::new(),
                     fields: prompts
                         .iter()
                         .map(|prompt| InputField {
+                            key: credential_key(&self.current_remote_name, prompt),
                             label: prompt.clone(),
                             choices: vec![],
                         })
@@ -145,6 +162,14 @@ mod tests {
     use super::*;
     use assert_matches::assert_matches;
 
+    /// as if the server had been asked something it couldn't answer
+    fn record_prompt(ctx: &mut AuthContext, remote_name: &str, prompt: &str) {
+        let prompts = Arc::clone(&ctx.prompts);
+        ctx.with_callbacks(RemoteName::new(remote_name), None, |_cb, _environment| {
+            prompts.lock().unwrap().push(prompt.to_owned());
+        });
+    }
+
     #[test]
     fn test_into_result_without_auth_required() {
         let ctx = AuthContext::new(None);
@@ -156,14 +181,28 @@ mod tests {
 
     #[test]
     fn test_into_result_with_auth_required() {
-        let ctx = AuthContext::new(None);
-        ctx.prompts.lock().unwrap().push("Password:".to_owned());
+        let mut ctx = AuthContext::new(None);
+        record_prompt(&mut ctx, "origin", "Password:");
 
         let result = ctx.into_result(anyhow::anyhow!("auth failed"));
 
+        // what's displayed is just the prompt, since the dialog's title names the remote
         assert_matches!(result, MutationResult::InputRequired { request } => {
+            assert_eq!(request.title, "Git Authentication: origin");
             assert_eq!(request.fields.len(), 1);
+            assert_eq!(request.fields[0].key, "origin: Password:");
             assert_eq!(request.fields[0].label, "Password:");
         });
+    }
+
+    #[test]
+    fn test_into_result_only_requests_input_for_failed_remote() {
+        let mut ctx = AuthContext::new(None);
+        record_prompt(&mut ctx, "origin", "Enter passphrase for key 'unused':");
+        ctx.with_callbacks(RemoteName::new("other"), None, |_cb, _environment| ());
+
+        let result = ctx.into_result(anyhow::anyhow!("network error"));
+
+        assert_matches!(result, MutationResult::InternalError { .. });
     }
 }

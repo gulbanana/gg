@@ -262,7 +262,8 @@ impl WorkerSession {
                 .unwrap_or_else(StringExpression::all);
 
         // perform sync git operations in with_callbacks, return the transaction for async finalization
-        let fetch_result = auth_ctx.with_callbacks(Some(self.sink.clone()), |cb, env| {
+        let sink = Some(self.sink.clone());
+        let fetch_result = auth_ctx.with_callbacks(remote_name, sink, |cb, env| {
             let mut subprocess_options = git_settings.to_subprocess_options();
             subprocess_options.environment = env;
 

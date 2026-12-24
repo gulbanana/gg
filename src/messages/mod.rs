@@ -357,7 +357,7 @@ pub struct InputRequest {
     pub fields: Vec<InputField>,
 }
 
-/// User-provided values for an [`InputRequest`].
+/// User-provided values for an [`InputRequest`], by [`InputField::key`].
 #[derive(Deserialize, Debug, Clone)]
 #[cfg_attr(feature = "ts-rs", derive(TS), ts(export, export_to = "app/messages/"))]
 pub struct InputResponse {
@@ -368,6 +368,7 @@ pub struct InputResponse {
 #[derive(Serialize, Debug, Clone)]
 #[cfg_attr(feature = "ts-rs", derive(TS), ts(export, export_to = "app/messages/"))]
 pub struct InputField {
+    pub key: String,
     pub label: String,
     pub choices: Vec<String>,
 }
@@ -375,6 +376,7 @@ pub struct InputField {
 impl From<&str> for InputField {
     fn from(label: &str) -> Self {
         InputField {
+            key: label.to_owned(),
             label: label.to_owned(),
             choices: vec![],
         }

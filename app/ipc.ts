@@ -72,6 +72,7 @@ export async function mutate<T>(command: string, mutation: T, options?: { operat
         currentMutation.set(result);
         let value = await fetchPromise;
 
+        let responses: Record<string, string> = {};
         while (value.type == "InputRequired") {
             // dismiss loading overlay while showing input dialog
             currentMutation.set(null);
@@ -90,8 +91,9 @@ export async function mutate<T>(command: string, mutation: T, options?: { operat
                 return false;
             }
 
-            // retry with input response
-            const enhancedMutation = { ...mutation, input: { fields } };
+            // retry with the new input and previously entered responses
+            responses = { ...responses, ...fields };
+            const enhancedMutation = { ...mutation, input: { fields: responses } };
             fetchPromise = call<MutationResult>("mutate", command, {
                 mutation: enhancedMutation,
                 options: { ignore_immutable: options?.ignoreImmutable ?? false }
@@ -140,13 +142,10 @@ export function delay<T>(): Promise<Query<T>> {
 /**
  * not actually IPC, just opens a modal
  */
-export function getInput<const T extends string>(title: string, detail: string, fields: T[] | { label: T, choices: string[] }[]): Promise<{ [K in T]: string } | null> {
+export function getInput<const T extends string>(title: string, detail: string, fields: T[] | { key?: string, label: T, choices: string[] }[]): Promise<{ [K in T]: string } | null> {
     return new Promise(resolve => {
-        if (typeof fields[0] == "string") {
-            fields = fields.map(f => ({ label: f, choices: [] } as { label: T, choices: string[] }));
-        }
         currentInput.set({
-            title, detail, fields: fields as { label: T, choices: string[] }[], callback: response => {
+            title, detail, fields: fields.map(f => typeof f == "string" ? { key: f, label: f, choices: [] } : { key: f.label, ...f }), callback: response => {
                 currentInput.set(null);
                 resolve(response ? response.fields as any : null);
             }

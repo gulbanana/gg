@@ -4,7 +4,7 @@
 //! `GIT_ASKPASS` / `SSH_ASKPASS`. GG uses this by setting those variables to point
 //! at its own binary, then communicating over a local socket so the main process
 //! can supply (or record) credentials without a terminal. Prompts include a key
-//! to match answers to questions.
+//! to match answers to remote/question pairs.
 //!
 //! Flow:
 //! 1. Worker operations spin up a named-pipe/unix-socket listener and set env
@@ -33,6 +33,9 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+
+/// SSH repeats yes/no questions forever, so we need a limit.
+const MAX_RESPONSE_USES: usize = 10;
 
 /// Handle to a running askpass server. Stopped automatically on drop.
 pub struct AskpassThread {
@@ -67,6 +70,7 @@ pub fn run_askpass() -> Option<Result<()>> {
 /// Failure to bind the socket is non-fatal — most operations don't need
 /// credentials, so we just return an empty environment in that case.
 pub fn serve_askpass(
+    remote_name: &str,
     input: Option<InputResponse>,
     prompts: Arc<Mutex<Vec<String>>>,
 ) -> AskpassThread {
@@ -84,6 +88,7 @@ pub fn serve_askpass(
     let handle = match socket_path.clone().to_fs_name::<GenericFilePath>() {
         Ok(name) => match ListenerOptions::new().name(name).create_sync() {
             Ok(listener) => {
+                let remote_name = remote_name.to_owned();
                 let response = input;
                 let prompts_clone = Arc::clone(&prompts);
                 let stop_flag_clone = Arc::clone(&stop_flag);
@@ -91,9 +96,13 @@ pub fn serve_askpass(
                 let socket_path_clone = socket_path.clone();
 
                 Some(thread::spawn(move || {
-                    if let Err(err) =
-                        askpass_server(listener, response, prompts_clone, stop_flag_clone)
-                    {
+                    if let Err(err) = askpass_server(
+                        listener,
+                        remote_name,
+                        response,
+                        prompts_clone,
+                        stop_flag_clone,
+                    ) {
                         log::error!("askpass_server: {:#?}", err);
                     }
                     #[cfg(unix)]
@@ -173,6 +182,7 @@ fn request_credential(socket_path: OsString, prompt: &str) -> Result<Option<Stri
 /// non-blocking mode so we can poll the flag between accept attempts.
 fn askpass_server(
     listener: Listener,
+    remote_name: String,
     response: Option<InputResponse>,
     prompts: Arc<Mutex<Vec<String>>>,
     stop_flag: Arc<AtomicBool>,
@@ -182,11 +192,14 @@ fn askpass_server(
         .set_nonblocking(ListenerNonblockingMode::Both)
         .context("set_nonblocking")?;
 
+    let mut releases = HashMap::new();
     while !stop_flag.load(Ordering::Relaxed) {
         match listener.accept() {
             Ok(stream) => {
                 // one broken client mustn't take credentials away from the others
-                if let Err(err) = handle_askpass_request(stream, &response, &prompts) {
+                if let Err(err) =
+                    handle_askpass_request(stream, &remote_name, &response, &mut releases, &prompts)
+                {
                     log::error!("handle_askpass_request: {err:#}");
                 }
             }
@@ -203,11 +216,19 @@ fn askpass_server(
     Ok(())
 }
 
+/// The answer to one remote's prompt in an [`InputResponse`].
+pub fn credential_key(remote_name: &str, prompt: &str) -> String {
+    // unambiguous, because jj doesn't connect to remotes which have spaces in their names
+    format!("{remote_name}: {prompt}")
+}
+
 /// Handle a single askpass connection: read the prompt, look it up in the
 /// supplied credentials, and reply `OK:<value>` or `NO`.
 fn handle_askpass_request(
     mut stream: Stream,
+    remote_name: &str,
     response: &Option<InputResponse>,
+    releases: &mut HashMap<String, usize>,
     prompts: &Mutex<Vec<String>>,
 ) -> Result<()> {
     stream.set_nonblocking(false)?;
@@ -216,16 +237,26 @@ fn handle_askpass_request(
     BufReader::new(&stream).read_until(0, &mut request)?;
     let prompt = request.strip_suffix(b"\0").context("truncated request")?;
     let prompt = str::from_utf8(prompt)?.trim();
-    log::debug!("askpass prompt: {prompt:?}");
+    let key = credential_key(remote_name, prompt);
+    log::debug!("askpass prompt: {key:?}");
 
-    let credential = response.as_ref().and_then(|input| input.fields.get(prompt));
+    let released = releases.entry(key.clone()).or_default();
+    let credential = response
+        .as_ref()
+        .and_then(|input| input.fields.get(&key))
+        .filter(|_| *released < MAX_RESPONSE_USES);
     // the value itself must stay out of the logs
     log::debug!("askpass credential released: {}", credential.is_some());
 
     if let Some(credential) = credential {
+        *released += 1;
         writeln!(stream, "OK:{credential}")?;
     } else {
-        prompts.lock().unwrap().push(prompt.to_owned());
+        // ssh asks for a missing password three times
+        let mut prompts = prompts.lock().unwrap();
+        if !prompts.iter().any(|p| p == prompt) {
+            prompts.push(prompt.to_owned());
+        }
         writeln!(stream, "NO")?;
     }
     stream.flush()?;
@@ -252,9 +283,13 @@ mod tests {
     }
 
     /// returns the prompts which weren't answered
-    fn with_server(input: Option<InputResponse>, f: impl FnOnce(&AskpassThread)) -> Vec<String> {
+    fn with_server(
+        remote_name: &str,
+        input: Option<InputResponse>,
+        f: impl FnOnce(&AskpassThread),
+    ) -> Vec<String> {
         let prompts = Arc::new(Mutex::new(Vec::new()));
-        let server = serve_askpass(input, Arc::clone(&prompts));
+        let server = serve_askpass(remote_name, input, Arc::clone(&prompts));
         f(&server);
         drop(server);
         prompts.lock().unwrap().clone()
@@ -274,16 +309,20 @@ mod tests {
 
     #[test]
     fn test_ipc_with_credentials() {
-        let requested = with_server(answers(&[("Password", " secret 123 ")]), |server| {
-            assert_eq!(ask(server, "Password").as_deref(), Some(" secret 123 "));
-        });
+        let requested = with_server(
+            "origin",
+            answers(&[("origin: Password", " secret 123 ")]),
+            |server| {
+                assert_eq!(ask(server, "Password").as_deref(), Some(" secret 123 "));
+            },
+        );
 
         assert!(requested.is_empty());
     }
 
     #[test]
     fn test_ipc_without_credentials() {
-        let requested = with_server(None, |server| {
+        let requested = with_server("origin", None, |server| {
             assert_eq!(ask(server, "Username for 'https://github.com': "), None);
         });
 
@@ -292,7 +331,7 @@ mod tests {
 
     #[test]
     fn test_multiline_prompt_is_requested_in_full() {
-        let requested = with_server(None, |server| {
+        let requested = with_server("origin", None, |server| {
             assert_eq!(ask(server, HOST_KEY_PROMPT), None);
         });
 
@@ -301,28 +340,79 @@ mod tests {
 
     #[test]
     fn test_host_key_answer_is_bound_to_fingerprint() {
-        with_server(answers(&[(HOST_KEY_PROMPT.trim(), "yes")]), |server| {
-            assert_eq!(ask(server, HOST_KEY_PROMPT).as_deref(), Some("yes"));
+        with_server(
+            "origin",
+            answers(&[(&credential_key("origin", HOST_KEY_PROMPT.trim()), "yes")]),
+            |server| {
+                assert_eq!(ask(server, HOST_KEY_PROMPT).as_deref(), Some("yes"));
 
-            // someone else answers the retried connection
-            let swapped = HOST_KEY_PROMPT.replace("SHA256:AAAA", "SHA256:BBBB");
-            assert_eq!(ask(server, &swapped), None);
-        });
+                // someone else answers the retried connection
+                let swapped = HOST_KEY_PROMPT.replace("SHA256:AAAA", "SHA256:BBBB");
+                assert_eq!(ask(server, &swapped), None);
+            },
+        );
     }
 
     #[test]
     fn test_survives_bad_requests() {
-        with_server(answers(&[("Password", "secret123")]), |server| {
-            for request in ["", "unterminated"] {
-                let name = socket_path(server)
-                    .to_fs_name::<GenericFilePath>()
-                    .expect("valid path");
-                let mut stream = Stream::connect(name).expect("connect");
-                stream.write_all(request.as_bytes()).expect("write");
-            }
-            assert_eq!(ask(server, &"x".repeat(100_000)), None);
+        with_server(
+            "origin",
+            answers(&[("origin: Password", "secret123")]),
+            |server| {
+                for request in ["", "unterminated"] {
+                    let name = socket_path(server)
+                        .to_fs_name::<GenericFilePath>()
+                        .expect("valid path");
+                    let mut stream = Stream::connect(name).expect("connect");
+                    stream.write_all(request.as_bytes()).expect("write");
+                }
+                assert_eq!(ask(server, &"x".repeat(100_000)), None);
 
-            assert_eq!(ask(server, "Password").as_deref(), Some("secret123"));
+                assert_eq!(ask(server, "Password").as_deref(), Some("secret123"));
+            },
+        );
+    }
+
+    #[test]
+    fn test_answer_is_bound_to_remote() {
+        // sent by OpenSSH 10.6 for any port of the same host
+        let prompt = "(git@example.com) Password: ";
+        let input = answers(&[("origin: (git@example.com) Password:", "secret123")]);
+
+        with_server("origin", input.clone(), |server| {
+            assert_eq!(ask(server, prompt).as_deref(), Some("secret123"));
         });
+        let requested = with_server("other", input, |server| {
+            assert_eq!(ask(server, prompt), None);
+        });
+
+        assert_eq!(requested, ["(git@example.com) Password:"]);
+    }
+
+    #[test]
+    fn test_repeated_prompt_is_requested_once() {
+        let requested = with_server("origin", None, |server| {
+            for _ in 0..3 {
+                ask(server, "git@example.com's password: ");
+            }
+        });
+
+        assert_eq!(requested, ["git@example.com's password:"]);
+    }
+
+    #[test]
+    fn test_stops_repeating_a_rejected_answer() {
+        let prompt = "Please type 'yes', 'no' or the fingerprint: ";
+        let input = answers(&[(&credential_key("origin", prompt.trim()), "y")]);
+
+        let requested = with_server("origin", input, |server| {
+            // as ssh does, but it wouldn't give up
+            let releases = (0..100)
+                .take_while(|_| ask(server, prompt).is_some())
+                .count();
+            assert!((3..100).contains(&releases), "released {releases} times");
+        });
+
+        assert_eq!(requested, [prompt.trim()]);
     }
 }

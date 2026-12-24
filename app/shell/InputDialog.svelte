@@ -52,15 +52,15 @@
                 case "password":
                 case "url":
                     let textInput = document.getElementById(`field-${field.label}`) as HTMLInputElement;
-                    responseFields[field.label] = textInput.value;
+                    responseFields[field.key] = textInput.value;
                     break;
                 case "select":
                     let selectInput = document.getElementById(`field-${field.label}`) as HTMLSelectElement;
-                    responseFields[field.label] = selectInput.value;
+                    responseFields[field.key] = selectInput.value;
                     break;
                 case "check":
                     let checkInput = document.getElementById(`field-${field.label}`) as HTMLInputElement;
-                    responseFields[field.label] = checkInput.checked ? "true" : "false";
+                    responseFields[field.key] = checkInput.checked ? "true" : "false";
                     break;
             }
         }

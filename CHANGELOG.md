@@ -9,10 +9,14 @@
 ### Changed
 - Web mode now accepts connections from `localhost` and IP addresses by default; if you access `gg web` through a reverse proxy, you'll need to add its hostname to the new `gg.web.allowed-hosts` setting.
 
+### Fixed
+- HTTPS remotes which prompted for both a username and a password didn't work - the prompts would loop.
+
 ### Security
 - Malicious websites could use DNS rebinding to read and modify repos while `gg web` was running.
 - A malicious repo with paths containing `..` could cause a difftool to access paths outside its tempdir.
 - Only the first line of SSH host key prompts was displayed; fingerprints were hidden and accepting one key could accept multiple.
+- When fetching from or pushing to multiple remotes, passwords entered for one could be sent to another!
 
 ## [0.48.0](releases/tag/v0.48.0)
 This release is based on Jujutsu 0.48.

@@ -242,6 +242,7 @@ impl Mutation for GitFetch {
             .map_err(|e| Error::new(e.error))?;
 
         for (remote_name, pattern) in &remote_patterns {
+            let remote_name = RemoteName::new(remote_name);
             let (bookmark_expr, tag_expr) = match pattern {
                 Some(pattern) => (
                     StringExpression::exact(pattern.clone()),
@@ -252,7 +253,7 @@ impl Mutation for GitFetch {
                     revset_util::parse_remote_fetch_tags(
                         &Ui::null(),
                         &remote_settings,
-                        RemoteName::new(remote_name),
+                        remote_name,
                     )
                     .map_err(|e| Error::new(e.error))?
                     .unwrap_or_else(StringExpression::all),
@@ -263,7 +264,8 @@ impl Mutation for GitFetch {
                 tag: tag_expr,
             };
 
-            let result = auth_ctx.with_callbacks(Some(progress_sender.clone()), |cb, env| {
+            let sink = Some(progress_sender.clone());
+            let result = auth_ctx.with_callbacks(remote_name, sink, |cb, env| {
                 let mut subprocess_options = git_settings.to_subprocess_options();
                 subprocess_options.environment = env;
 
@@ -271,7 +273,7 @@ impl Mutation for GitFetch {
                     git::GitFetch::new(tx.repo_mut(), subprocess_options, &import_options)?;
 
                 fetcher
-                    .fetch(RemoteName::new(remote_name), &ref_expr, cb, None)
+                    .fetch(remote_name, &ref_expr, cb, None)
                     .context("failed to fetch")?;
 
                 pollster::block_on(fetcher.import_refs()).context("failed to import refs")?;
@@ -442,19 +444,21 @@ impl Mutation for GitPush {
 
         // push to each remote
         for (remote_name, branch_updates) in remote_bookmark_updates.into_iter() {
+            let remote_name = RemoteName::new(remote_name);
             let targets = GitPushRefTargets {
                 bookmarks: branch_updates,
                 tags: Vec::new(),
             };
 
-            let result = auth_ctx.with_callbacks(Some(event_sink.clone()), |cb, env| {
+            let sink = Some(event_sink.clone());
+            let result = auth_ctx.with_callbacks(remote_name, sink, |cb, env| {
                 let mut subprocess_options = subprocess_options.clone();
                 subprocess_options.environment = env;
 
                 git::push_refs(
                     tx.repo_mut(),
                     subprocess_options,
-                    RemoteName::new(remote_name),
+                    remote_name,
                     &targets,
                     cb,
                     &GitPushOptions::default(),
