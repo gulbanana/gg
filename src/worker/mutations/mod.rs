@@ -79,7 +79,7 @@ impl Mutation for ExternalDiff {
             ExternalMergeTool::with_diff_args(&tool_args)
         };
 
-        let repo_path = RepoPath::from_internal_string(&self.path.repo_path)?;
+        let repo_path = self.path.as_repo_path()?;
         let store = ws.repo().store().clone();
         let materialize_options = ws.conflict_materialize_options();
         let left_content =
@@ -155,7 +155,7 @@ impl Mutation for ExternalResolve {
         }
 
         let tree = commit.tree();
-        let repo_path = RepoPath::from_internal_string(&self.path.repo_path)?;
+        let repo_path = self.path.as_repo_path()?;
 
         let ui = Ui::null();
         let merge_editor = MergeEditor::from_settings(

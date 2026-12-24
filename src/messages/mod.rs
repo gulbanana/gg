@@ -13,7 +13,7 @@ use std::{collections::HashMap, path::Path};
 
 use anyhow::{Result, anyhow};
 use jiff::Timestamp;
-use jj_lib::backend::Signature;
+use jj_lib::{backend::Signature, repo_path::RepoPath};
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "ts-rs")]
 use ts_rs::TS;
@@ -57,6 +57,19 @@ impl<T: AsRef<Path>> From<T> for DisplayPath {
 pub struct TreePath {
     pub repo_path: String,
     pub relative_path: DisplayPath,
+}
+
+impl TreePath {
+    /// Paths in requests are untrusted, so mutations must use this instead of parsing `repo_path`.
+    pub fn as_repo_path(&self) -> Result<&RepoPath> {
+        let repo_path = RepoPath::from_internal_string(&self.repo_path)?;
+        if repo_path.is_root() {
+            return Err(anyhow!("the root is not a file path"));
+        }
+        // parsing allows components like `..`, which only the filesystem conversion rejects
+        repo_path.to_fs_path(Path::new(""))?;
+        Ok(repo_path)
+    }
 }
 
 /// A contiguous range of lines in a file.
@@ -375,4 +388,36 @@ impl From<&str> for InputField {
 pub enum ProgressEvent {
     Progress { overall_percent: u32 },
     Message { text: String },
+}
+
+#[cfg(all(test, not(feature = "ts-rs")))]
+mod tests {
+    use super::*;
+
+    fn tree_path(repo_path: &str) -> TreePath {
+        TreePath {
+            repo_path: repo_path.to_owned(),
+            relative_path: "".into(),
+        }
+    }
+
+    #[test]
+    fn as_repo_path_accepts_files() {
+        for path in ["file.txt", "dir/sub dir/.file..txt"] {
+            assert_eq!(
+                tree_path(path)
+                    .as_repo_path()
+                    .unwrap()
+                    .as_internal_file_string(),
+                path
+            );
+        }
+    }
+
+    #[test]
+    fn as_repo_path_rejects_invalid_paths() {
+        for path in ["", ".", "..", "../a", "a/../b", "a/.", "/a", "a//b"] {
+            assert!(tree_path(path).as_repo_path().is_err(), "accepted {path:?}");
+        }
+    }
 }
