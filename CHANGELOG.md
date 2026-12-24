@@ -11,6 +11,7 @@
 
 ### Security
 - Malicious websites could use DNS rebinding to read and modify repos while `gg web` was running.
+- A malicious repo with paths containing `..` could cause a difftool to access paths outside its tempdir.
 
 ## [0.48.0](releases/tag/v0.48.0)
 This release is based on Jujutsu 0.48.

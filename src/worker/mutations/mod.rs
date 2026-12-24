@@ -3,6 +3,7 @@ mod r#ref;
 mod revision;
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Error, Result, anyhow};
@@ -85,7 +86,7 @@ impl Mutation for ExternalDiff {
             read_file_content(&store, &from_tree, repo_path, &materialize_options).await?;
         let right_content =
             read_file_content(&store, &to_tree, repo_path, &materialize_options).await?;
-        let relative_path = repo_path.to_fs_path_unchecked(std::path::Path::new(""));
+        let relative_path = repo_path.to_fs_path(Path::new(""))?; // to_fs_path_unchecked would allow traversal
 
         std::thread::spawn(move || {
             let run = || -> Result<()> {
@@ -1430,6 +1431,45 @@ auto-track = "glob:*.txt"
         .await?;
 
         assert_matches!(result, MutationResult::PreconditionError { message } if message.contains("current workspace"));
+
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn external_diff_rejects_escaping_path() -> Result<()> {
+        use crate::messages::TreePath;
+
+        let repo = mkrepo();
+        let outside = tempfile::tempdir()?;
+        let target = dunce::canonicalize(outside.path())?.join("target.txt");
+        fs::write(&target, "untouched")?;
+
+        let mut session = WorkerSession::default();
+        let mut ws = session.load_workspace(repo.path()).await?;
+
+        // if the path were accepted, this keeps the developer's own diff tool from opening
+        ws.override_config(r#"ui.diff-formatter = ["gg-test-nonexistent-tool"]"#)
+            .await?;
+
+        // extra parent components stop at the filesystem root, so the temp dir's depth is irrelevant
+        let repo_path = format!("{}{}", [".."; 40].join("/"), target.display());
+        let result = ExternalDiff {
+            id: revs::hunk_child_single(),
+            path: TreePath {
+                repo_path,
+                relative_path: "".into(),
+            },
+        }
+        .execute_unboxed(&mut ws)
+        .await;
+
+        // files are written on a background thread, so an accepted path needs time to do damage
+        if result.is_ok() {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        assert_eq!(fs::read_to_string(&target)?, "untouched");
+        assert!(result.is_err());
 
         Ok(())
     }
