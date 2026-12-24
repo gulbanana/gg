@@ -44,6 +44,7 @@ pub trait GGSettings {
     fn web_default_port(&self) -> u16;
     fn web_client_timeout(&self) -> Duration;
     fn web_launch_browser(&self) -> bool;
+    fn web_allowed_hosts(&self) -> Vec<String>;
 }
 
 impl GGSettings for UserSettings {
@@ -104,6 +105,10 @@ impl GGSettings for UserSettings {
 
     fn web_launch_browser(&self) -> bool {
         self.get_bool("gg.web.launch-browser").unwrap_or(true)
+    }
+
+    fn web_allowed_hosts(&self) -> Vec<String> {
+        self.get("gg.web.allowed-hosts").unwrap_or_default()
     }
 }
 

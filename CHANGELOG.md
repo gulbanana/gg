@@ -6,6 +6,12 @@
 - Trailing newlines after change descriptions/commit messages are collapsed like in `jj describe`'s interactive mode.
 - The `git.private-commits` setting is now supported. GG's push logic is different to JJ's (designed around clicking either the button for "a branch to all remotes" or "all a remote's branches"), so the implementation is slightly different, but it should result in the same set of commits being kept local.
 
+### Changed
+- Web mode now accepts connections from `localhost` and IP addresses by default; if you access `gg web` through a reverse proxy, you'll need to add its hostname to the new `gg.web.allowed-hosts` setting.
+
+### Security
+- Malicious websites could use DNS rebinding to read and modify repos while `gg web` was running.
+
 ## [0.48.0](releases/tag/v0.48.0)
 This release is based on Jujutsu 0.48.
 

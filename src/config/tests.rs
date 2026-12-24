@@ -168,6 +168,23 @@ fn theme_override_can_be_set() {
 }
 
 #[test]
+fn web_allowed_hosts_default_is_empty() {
+    let settings = settings_with_gg_defaults();
+    assert!(settings.web_allowed_hosts().is_empty());
+}
+
+#[test]
+fn web_allowed_hosts_returns_configured_names() {
+    let settings = settings_with_overrides(
+        r#"
+            [gg.web]
+            allowed-hosts = ["gg.example"]
+            "#,
+    );
+    assert_eq!(settings.web_allowed_hosts(), vec!["gg.example"]);
+}
+
+#[test]
 fn recent_workspaces_default_is_empty() {
     let settings = settings_with_gg_defaults();
     assert!(settings.ui_recent_workspaces().is_empty());

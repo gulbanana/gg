@@ -9,6 +9,7 @@
 //!   progress, etc.)
 
 mod queries;
+mod same_origin;
 mod sink;
 mod state;
 #[cfg(all(test, not(feature = "ts-rs")))]
@@ -16,7 +17,7 @@ mod tests;
 mod triggers;
 
 use std::convert::Infallible;
-use std::sync::mpsc::channel;
+use std::sync::{Arc, mpsc::channel};
 use std::thread;
 use std::time::Duration;
 
@@ -26,6 +27,7 @@ use axum::{
     body::Body,
     extract::{Path, State},
     http::{Request, StatusCode},
+    middleware,
     response::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
@@ -96,7 +98,8 @@ pub async fn run_web(options: super::RunOptions, web_options: WebOptions) -> Res
     let repo_path = config::resolve_repo_path(options.workspace.as_deref());
     let (repo_settings, _, _) = read_config(repo_path.as_deref())?;
     let client_timeout = repo_settings.web_client_timeout();
-    let (app, shutdown_rx) = create_app(options, client_timeout)?;
+    let allowed_hosts = repo_settings.web_allowed_hosts();
+    let (app, shutdown_rx) = create_app(options, client_timeout, allowed_hosts)?;
 
     // bind to selected or random port
     let port = web_options
@@ -136,6 +139,7 @@ pub async fn run_web(options: super::RunOptions, web_options: WebOptions) -> Res
 fn create_app(
     options: super::RunOptions,
     client_timeout: Duration,
+    allowed_hosts: Vec<String>,
 ) -> Result<(Router, oneshot::Receiver<()>)> {
     let (shutdown_tx, shutdown_rx) = oneshot::channel(); // this one needs async
     let (worker_tx, worker_rx) = channel();
@@ -175,6 +179,11 @@ fn create_app(
         .nest("/api/trigger", triggers::router())
         .route("/api/mutate/{command}", post(handle_mutate))
         .route("/api/events", get(stream_events))
+        // middleware
+        .layer(middleware::from_fn_with_state(
+            Arc::from(allowed_hosts),
+            same_origin::check_source,
+        ))
         .with_state(state.clone());
 
     tokio::spawn(async move {

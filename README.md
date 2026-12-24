@@ -21,6 +21,7 @@ Binaries are published for several platforms on the [releases page](https://gith
 Run `gg` in a Jujutsu workspace, pass the workspace directory as an argument or launch it from a GUI and use the Repository->Open menu item. Tips:
 - `gg` or `gg gui` will launch a native application, `gg web` will open a web browser.
 - If you downloaded a release yourself, `gg` won't be on your PATH - try adding `/Applications/gg.app/Contents/MacOS/` or `C:\Program Files\gg\`.
+- `gg web` rejects requests for unknown hostnames. To use it through a reverse proxy, add the proxy's hostname to `gg.web.allowed-hosts`.
 - When using a POSIX shell on Windows, `start gg` can be used to run in the background.
 
 ### Configuration
