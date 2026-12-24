@@ -30,6 +30,7 @@ export const lastFocus = writable<number>(Date.now());
 export const ignoreToggled = writable<boolean>(false);
 
 export const selectionHeaders = writable<RevHeader[]>([]);
+export const descriptionHeights = writable<Record<string, string>>({});
 
 export const descriptionDraft = writable<{ changeKey: string; text: string; } | null>(null);
 

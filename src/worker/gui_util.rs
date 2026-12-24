@@ -802,6 +802,7 @@ impl WorkspaceSession<'_> {
             theme_override: self.settings().ui_theme_override(),
             mark_unpushed_bookmarks: self.settings().ui_mark_unpushed_bookmarks(),
             track_recent_workspaces: self.settings().ui_track_recent_workspaces(),
+            description_wrap: self.settings().ui_description_wrap(),
             ignore_immutable: self.session.ignore_immutable,
             has_external_diff_tool,
             has_external_merge_tool,

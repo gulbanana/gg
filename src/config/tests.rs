@@ -67,6 +67,23 @@ fn track_recent_workspaces_can_be_disabled() {
 }
 
 #[test]
+fn description_wrap_default_is_72() {
+    let settings = settings_with_gg_defaults();
+    assert_eq!(settings.ui_description_wrap(), 72);
+}
+
+#[test]
+fn description_wrap_can_be_overridden() {
+    let settings = settings_with_overrides(
+        r#"
+            [gg.ui]
+            description-wrap = 80
+            "#,
+    );
+    assert_eq!(settings.ui_description_wrap(), 80);
+}
+
+#[test]
 fn mark_unpushed_bookmarks_default_is_true() {
     let settings = settings_with_gg_defaults();
     assert!(settings.ui_mark_unpushed_bookmarks());
