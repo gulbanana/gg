@@ -80,7 +80,9 @@
         {/if}
     {/if}
     {#each fields as field}
-        <label for="field-{field.label}">{field.label}{field.label.endsWith(":") ? "" : ":"}</label>
+        <label for="field-{field.label}" class:multiline={field.label.includes("\n")}>
+            {field.label}{field.label.endsWith(":") || field.label.endsWith("?") ? "" : ":"}
+        </label>
         {#if getType(field) == "text"}
             <input
                 id="field-{field.label}"
@@ -125,6 +127,17 @@
 
     label:first-child {
         margin-top: 1em;
+    }
+
+    label.multiline {
+        white-space: pre-wrap;
+        word-wrap: break-word;
+        user-select: text;
+    }
+
+    label.multiline,
+    label.multiline + input {
+        grid-column: 1/3;
     }
 
     .separator {

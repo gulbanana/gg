@@ -1,9 +1,4 @@
 //! conceptually similar to jj_cli::git_util, except non-blocking
-//!
-//! gg acts as server (started by a user) and client (started by git) to implement the askpass
-//! protocol. its own ipc protocol is trivial, yet underspecified: the client sends newline-delimited
-//! prompts to the server, which responds with either OK:(existing InputResponse) or NO if it needs
-//! to provision an InputRequest first.
 
 use std::{
     collections::HashMap,
@@ -147,10 +142,6 @@ pub fn get_git_remote_names(git_repo: &gix::Repository) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader, Write};
-
-    use interprocess::local_socket::{GenericFilePath, Stream, ToFsName as _, traits::Stream as _};
-
     use super::*;
     use assert_matches::assert_matches;
 
@@ -164,64 +155,15 @@ mod tests {
     }
 
     #[test]
-    fn test_askpass_ipc_with_credentials() {
-        let mut fields = HashMap::new();
-        fields.insert("Password".to_string(), "secret123".to_string());
-        let input = Some(InputResponse { fields });
-        let mut ctx = AuthContext::new(input);
+    fn test_into_result_with_auth_required() {
+        let ctx = AuthContext::new(None);
+        ctx.prompts.lock().unwrap().push("Password:".to_owned());
 
-        ctx.with_callbacks(None, |_cb, environment| {
-            let socket_path = environment
-                .get(&OsString::from("GG_ASKPASS_SOCKET"))
-                .expect("socket env set")
-                .clone();
-            let name = socket_path
-                .to_fs_name::<GenericFilePath>()
-                .expect("valid path");
-            let stream = Stream::connect(name).expect("connect");
+        let result = ctx.into_result(anyhow::anyhow!("auth failed"));
 
-            let mut writer = &stream;
-            writeln!(writer, "Password").expect("write");
-            writer.flush().expect("flush");
-
-            let mut response = String::new();
-            BufReader::new(&stream)
-                .read_line(&mut response)
-                .expect("read");
-
-            assert_eq!(response.trim(), "OK:secret123");
+        assert_matches!(result, MutationResult::InputRequired { request } => {
+            assert_eq!(request.fields.len(), 1);
+            assert_eq!(request.fields[0].label, "Password:");
         });
-    }
-
-    #[test]
-    fn test_askpass_ipc_without_credentials() {
-        let mut ctx = AuthContext::new(None);
-
-        ctx.with_callbacks(None, |_cb, environment| {
-            let socket_path = environment
-                .get(&OsString::from("GG_ASKPASS_SOCKET"))
-                .expect("socket env set")
-                .clone();
-            let name = socket_path
-                .to_fs_name::<GenericFilePath>()
-                .expect("valid path");
-            let stream = Stream::connect(name).expect("connect");
-
-            let mut writer = &stream;
-            writeln!(writer, "Username for 'https://github.com':").expect("write");
-            writer.flush().expect("flush");
-
-            let mut response = String::new();
-            BufReader::new(&stream)
-                .read_line(&mut response)
-                .expect("read");
-
-            assert_eq!(response.trim(), "NO");
-        });
-
-        // Prompts are collected after with_callbacks returns
-        let prompts = ctx.prompts.lock().unwrap();
-        assert_eq!(prompts.len(), 1);
-        assert_eq!(prompts[0], "Username for 'https://github.com':");
     }
 }
