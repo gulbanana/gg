@@ -24,7 +24,7 @@ use tauri::ipc::InvokeError;
 use tauri::menu::Menu;
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{
-    AppHandle, Emitter, EventTarget, LogicalPosition, Manager, State, Window, WindowEvent, Wry,
+    AppHandle, Emitter, EventTarget, LogicalPosition, Manager, State, Url, Window, WindowEvent, Wry,
 };
 use tauri_plugin_log::{Target, TargetKind};
 use tauri_plugin_window_state::StateFlags;
@@ -176,6 +176,25 @@ fn label_for_path(path: Option<&PathBuf>) -> String {
     path.hash(&mut hasher);
     let hash = hasher.finish();
     format!("repo-{:08x}", hash as u32)
+}
+
+// where tauri serves the frontend from. it doesn't expose this
+fn app_url(dev_url: Option<&Url>) -> Url {
+    dev_url.cloned().unwrap_or_else(|| {
+        let url = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        Url::parse(url).expect("constant url")
+    })
+}
+
+// not Url::origin(), which never compares equal for custom schemes
+fn is_same_origin(a: &Url, b: &Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host() == b.host()
+        && a.port_or_known_default() == b.port_or_known_default()
 }
 
 fn resolve_set(
@@ -1041,6 +1060,9 @@ pub fn try_create_window(app_handle: &AppHandle, workspace: Option<PathBuf>) -> 
 
     let app_state = app_handle.state::<AppState>();
 
+    let dev_url = app_handle.config().build.dev_url.as_ref();
+    let app_url = app_url(dev_url.filter(|_| tauri::is_dev()));
+
     // configure and register a new window
     let builder = WebviewWindowBuilder::new(
         app_handle,
@@ -1051,7 +1073,19 @@ pub fn try_create_window(app_handle: &AppHandle, workspace: Option<PathBuf>) -> 
     .inner_size(1280.0, 720.0)
     .focused(true)
     .visible(false)
-    .disable_drag_drop_handler();
+    // disable tauri's drop handler, which enables html drop but means we need our own blocker for OS drops
+    .disable_drag_drop_handler()
+    .on_navigation(move |url| {
+        let allowed = is_same_origin(url, &app_url);
+        if !allowed {
+            log::debug!(
+                "refused navigation: {} {}",
+                url.scheme(),
+                url.host_str().unwrap_or_default()
+            );
+        }
+        allowed
+    });
 
     // content extends under the titlebar, so the frontend has to keep clear of the traffic lights.
     // not before tahoe, which centres the title - it would land on the right pane's header

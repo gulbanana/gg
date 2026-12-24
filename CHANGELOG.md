@@ -11,6 +11,7 @@
 
 ### Fixed
 - HTTPS remotes which prompted for both a username and a password didn't work - the prompts would loop.
+- Dropping a file or link onto a GG window opened it like a browser would.
 
 ### Security
 - Malicious websites could use DNS rebinding to read and modify repos while `gg web` was running.
