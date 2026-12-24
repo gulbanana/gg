@@ -41,7 +41,7 @@ tauri-build = { version = "2.0.0", features = ["config-toml"] }
 assert_matches = "1.5"
 tempfile = "3.27"
 tower = "0.5.2"
-zip = "6.0"
+zip = "9.10"
 
 [dependencies]
 tauri = { version = "2.0.0", features = ["config-toml"] }
