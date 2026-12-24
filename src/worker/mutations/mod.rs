@@ -39,7 +39,6 @@ use jj_lib::{
     str_util::StringExpression,
     transaction::Transaction,
 };
-use pollster::FutureExt as _;
 
 use super::{
     Mutation,
@@ -309,7 +308,7 @@ impl Mutation for GitPush {
         // determine bookmarks to push, recording the old and new commits
         let mut remote_bookmark_updates: Vec<(&str, Vec<(RefNameBuf, Diff<Option<CommitId>>)>)> =
             Vec::new();
-        let remote_bookmark_refs: Vec<_> = match &self.refspec {
+        match &self.refspec {
             GitRefspec::AllBookmarks { remote_name } => {
                 let remote_name_ref = RemoteNameBuf::from(remote_name);
                 let mut bookmark_updates = Vec::new();
@@ -327,17 +326,11 @@ impl Mutation for GitPush {
                     }
                 }
                 remote_bookmark_updates.push((remote_name, bookmark_updates));
-
-                ws.view()
-                    .remote_bookmarks(&remote_name_ref)
-                    .map(|(name, remote_ref)| (name.to_owned(), remote_ref))
-                    .collect()
             }
             GitRefspec::AllRemotes { bookmark_ref } => {
                 let bookmark_name = bookmark_ref.as_bookmark()?;
                 let bookmark_name_ref = RefNameBuf::from(bookmark_name);
 
-                let mut remote_bookmark_refs = Vec::new();
                 for (remote_name, group) in ws
                     .view()
                     .all_remote_bookmarks()
@@ -369,12 +362,9 @@ impl Mutation for GitPush {
                                 bookmark_updates.push((RefNameBuf::from(bookmark_name), update))
                             }
                         }
-                        remote_bookmark_refs.push((RefNameBuf::from(bookmark_name), remote_ref));
                     }
                     remote_bookmark_updates.push((remote_name.as_str(), bookmark_updates));
                 }
-
-                remote_bookmark_refs
             }
             GitRefspec::RemoteBookmark {
                 remote_name,
@@ -405,60 +395,15 @@ impl Mutation for GitPush {
                             .push((remote_name, vec![(RefNameBuf::from(bookmark_name), update)]));
                     }
                 }
-
-                vec![(
-                    RefNameBuf::from(bookmark_name),
-                    ws.view().get_remote_bookmark(remote_ref_symbol),
-                )]
-            }
-        };
-
-        // check for conflicts
-        let mut new_heads = vec![];
-        for (_, bookmark_updates) in &mut remote_bookmark_updates {
-            for (_, update) in bookmark_updates {
-                if let Some(new_target) = &update.after {
-                    new_heads.push(new_target.clone());
-                }
             }
         }
 
-        let mut old_heads = remote_bookmark_refs
-            .into_iter()
-            .flat_map(|(_, old_head)| old_head.target.present_adds())
-            .cloned()
-            .collect_vec();
-        if old_heads.is_empty() {
-            old_heads.push(ws.repo().store().root_commit_id().clone());
-        }
-
-        let store = ws.repo().store().clone();
-        let commits: Vec<_> = revset::walk_revs(ws.repo(), &new_heads, &old_heads)?
-            .stream()
-            .commits(&store)
-            .try_collect()
-            .block_on()?;
-        for commit in commits {
-            let mut reasons = vec![];
-            if commit.description().is_empty() {
-                reasons.push("it has no description");
-            }
-            if commit.author().name.is_empty()
-                || commit.author().email.is_empty()
-                || commit.committer().name.is_empty()
-                || commit.committer().email.is_empty()
+        // check each remote separately in case of jagged sync
+        for (remote_name, bookmark_updates) in &remote_bookmark_updates {
+            if let Some(message) =
+                find_unpushable_commit(ws, RemoteName::new(remote_name), bookmark_updates).await?
             {
-                reasons.push("it has no author and/or committer set");
-            }
-            if commit.has_conflict() {
-                reasons.push("it has conflicts");
-            }
-            if !reasons.is_empty() {
-                precondition!(
-                    "Won't push revision {} since {}",
-                    ws.format_change_id(commit.id(), commit.change_id()).prefix,
-                    reasons.join(" and ")
-                );
+                return Ok(MutationResult::PreconditionError { message });
             }
         }
 
@@ -884,6 +829,70 @@ fn classify_bookmark_push(
             bookmark_name, remote_name
         )),
     }
+}
+
+/// equivalent to jj-cli's CommitsValidator (currently non-pub)
+async fn find_unpushable_commit(
+    ws: &WorkspaceSession<'_>,
+    remote_name: &RemoteName,
+    bookmark_updates: &[(RefNameBuf, Diff<Option<CommitId>>)],
+) -> Result<Option<String>> {
+    let new_heads = bookmark_updates
+        .iter()
+        .filter_map(|(_, update)| update.after.clone())
+        .collect_vec();
+    if new_heads.is_empty() {
+        return Ok(None);
+    }
+
+    // includes refs which aren't being pushed, because their ancestors are already public
+    let known_heads = ws
+        .view()
+        .remote_bookmarks(remote_name)
+        .chain(ws.view().remote_tags(remote_name))
+        .flat_map(|(_, remote_ref)| remote_ref.target.present_adds())
+        .cloned()
+        .chain([ws.repo().store().root_commit_id().clone()])
+        .collect_vec();
+
+    let private_revset_str = ws.settings().get_string("git.private-commits")?;
+    let private_revset = ws
+        .evaluate_revset_str(&private_revset_str)
+        .context("evaluate git.private-commits")?;
+    let is_private = private_revset.containing_fn();
+
+    let new_commits = revset::walk_revs(ws.repo(), &new_heads, &known_heads)?;
+    let mut commits = new_commits.stream().commits(ws.repo().store());
+    while let Some(commit) = commits.try_next().await? {
+        let mut reasons = vec![];
+        if commit.description().is_empty() {
+            reasons.push("it has no description".to_owned());
+        }
+        if commit.author().name.is_empty()
+            || commit.author().email.is_empty()
+            || commit.committer().name.is_empty()
+            || commit.committer().email.is_empty()
+        {
+            reasons.push("it has no author and/or committer set".to_owned());
+        }
+        if commit.has_conflict() {
+            reasons.push("it has conflicts".to_owned());
+        }
+        if is_private(commit.id()).await? {
+            reasons.push(format!(
+                "it is private (git.private-commits: '{private_revset_str}')"
+            ));
+        }
+        if !reasons.is_empty() {
+            return Ok(Some(format!(
+                "Won't push revision {} since {}",
+                ws.format_change_id(commit.id(), commit.change_id()).prefix,
+                reasons.join(" and ")
+            )));
+        }
+    }
+
+    Ok(None)
 }
 
 pub(crate) use precondition;

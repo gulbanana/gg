@@ -4,6 +4,7 @@
 
 ### Added
 - Trailing newlines after change descriptions/commit messages are collapsed like in `jj describe`'s interactive mode.
+- The `git.private-commits` setting is now supported. GG's push logic is different to JJ's (designed around clicking either the button for "a branch to all remotes" or "all a remote's branches"), so the implementation is slightly different, but it should result in the same set of commits being kept local.
 
 ## [0.48.0](releases/tag/v0.48.0)
 This release is based on Jujutsu 0.48.
