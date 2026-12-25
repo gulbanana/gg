@@ -13,6 +13,19 @@ jobs:
       run: |
         version="${GITHUB_REF_NAME#v}"
         echo "anchor=${version//.}" >> "$GITHUB_OUTPUT"
+    # komac syncs, but doesn't retry; see https://github.com/russellbanks/Komac/issues/1063
+    - name: Sync winget-pkgs fork
+      env:
+        GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+      run: |
+        for delay in 30 60 120 0; do
+          if gh api --method POST "repos/$GITHUB_REPOSITORY_OWNER/winget-pkgs/merge-upstream" -f branch=master; then
+            exit 0
+          fi
+          echo "::warning::fork sync failed"
+          sleep "$delay"
+        done
+        exit 1
     - uses: vedantmgoyal9/winget-releaser@main
       with:
         identifier: gulbanana.gg
