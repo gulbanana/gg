@@ -1,6 +1,6 @@
 # GG Changelog
 
-## [Unreleased]
+## [0.48.1](releases/tag/v0.48.1)
 
 ### Added
 - Trailing newlines after change descriptions/commit messages are collapsed like in `jj describe`'s interactive mode.
