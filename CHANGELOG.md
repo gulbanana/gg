@@ -7,7 +7,7 @@
 - The `git.private-commits` setting is now supported. GG's push logic is different to JJ's (designed around clicking either the button for "a branch to all remotes" or "all a remote's branches"), so the implementation is slightly different, but it should result in the same set of commits being kept local.
 
 ### Changed
-- Web mode now accepts connections from `localhost` and IP addresses by default; if you access `gg web` through a reverse proxy, you'll need to add its hostname to the new `gg.web.allowed-hosts` setting.
+- By default, web mode now accepts only non-embedded connections from `localhost` or from IP addresses. To access `gg web` through a reverse proxy, add its hostname to the new `gg.web.allowed-hosts` setting; to allow framing, change the new `gg.web.content-security-policy`.
 
 ### Fixed
 - HTTPS remotes which prompted for both a username and a password didn't work - the prompts would loop.
@@ -15,6 +15,7 @@
 
 ### Security
 - Malicious websites could use DNS rebinding to read and modify repos while `gg web` was running.
+- Malicious websites could also embed `gg web` in a hidden frame and proxy clicks into it.
 - A malicious repo with paths containing `..` could cause a difftool to access paths outside its tempdir.
 - Only the first line of SSH host key prompts was displayed; fingerprints were hidden and accepting one key could accept multiple.
 - When fetching from or pushing to multiple remotes, passwords entered for one could be sent to another!

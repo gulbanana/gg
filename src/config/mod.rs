@@ -45,6 +45,7 @@ pub trait GGSettings {
     fn web_client_timeout(&self) -> Duration;
     fn web_launch_browser(&self) -> bool;
     fn web_allowed_hosts(&self) -> Vec<String>;
+    fn web_content_security_policy(&self) -> String;
 }
 
 impl GGSettings for UserSettings {
@@ -109,6 +110,11 @@ impl GGSettings for UserSettings {
 
     fn web_allowed_hosts(&self) -> Vec<String> {
         self.get("gg.web.allowed-hosts").unwrap_or_default()
+    }
+
+    fn web_content_security_policy(&self) -> String {
+        self.get_string("gg.web.content-security-policy")
+            .unwrap_or_else(|_| "frame-ancestors 'none'".to_owned())
     }
 }
 

@@ -9,7 +9,15 @@ use serde_json::json;
 use tokio::sync::oneshot;
 use tower::ServiceExt;
 
+const POLICY: &str = "frame-ancestors 'none'";
+
 fn create_test_app() -> Result<(Router, oneshot::Receiver<()>)> {
+    create_test_app_with_policy(POLICY)
+}
+
+fn create_test_app_with_policy(
+    content_security_policy: &str,
+) -> Result<(Router, oneshot::Receiver<()>)> {
     create_app(
         RunOptions {
             context: tauri::generate_context!(),
@@ -20,6 +28,7 @@ fn create_test_app() -> Result<(Router, oneshot::Receiver<()>)> {
         },
         Duration::from_secs(600),
         vec!["gg.example".to_owned()],
+        content_security_policy,
     )
 }
 
@@ -45,6 +54,17 @@ async fn send(
     origin: Option<&str>,
     content_type: &str,
 ) -> Result<http::StatusCode> {
+    let response = send_for_response(app, (method, uri, body), host, origin, content_type).await?;
+    Ok(response.status())
+}
+
+async fn send_for_response(
+    app: &Router,
+    (method, uri, body): (&str, &str, serde_json::Value),
+    host: &str,
+    origin: Option<&str>,
+    content_type: &str,
+) -> Result<http::Response<Body>> {
     let mut request = http::Request::builder()
         .method(method)
         .uri(uri)
@@ -55,7 +75,7 @@ async fn send(
     }
     let request = request.body(Body::from(body.to_string()))?;
     // the body isn't read, because an event stream never ends
-    Ok(app.clone().oneshot(request).await?.status())
+    Ok(app.clone().oneshot(request).await?)
 }
 
 #[tokio::test]
@@ -143,6 +163,49 @@ async fn legitimate_sources_are_allowed() -> Result<()> {
             assert_ne!(status, 403, "{uri} {host} {origin:?}");
         }
     }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_response_has_content_security_policy() -> Result<()> {
+    let (app, _shutdown_rx) = create_test_app()?;
+
+    // the last is refused by the same-origin check
+    for host in ["127.0.0.1:8080", "attacker.example:8080"] {
+        for request in requests() {
+            let uri = request.1;
+            let response = send_for_response(&app, request, host, None, "application/json").await?;
+            let policy = response
+                .headers()
+                .get(http::header::CONTENT_SECURITY_POLICY);
+            assert_eq!(policy.unwrap(), POLICY, "{uri} {host}");
+        }
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn content_security_policy_can_be_overridden() -> Result<()> {
+    for (setting, expected) in [
+        (
+            "frame-ancestors https://gg.example",
+            Some("frame-ancestors https://gg.example"),
+        ),
+        ("", None),
+    ] {
+        let (app, _shutdown_rx) = create_test_app_with_policy(setting)?;
+        let request = ("GET", "/", json!(null));
+        let response =
+            send_for_response(&app, request, "127.0.0.1:8080", None, "text/plain").await?;
+        let policy = response
+            .headers()
+            .get(http::header::CONTENT_SECURITY_POLICY);
+        assert_eq!(policy.map(|p| p.to_str().unwrap()), expected);
+    }
+
+    assert!(create_test_app_with_policy("frame-ancestors\n'none'").is_err());
 
     Ok(())
 }

@@ -185,6 +185,29 @@ fn web_allowed_hosts_returns_configured_names() {
 }
 
 #[test]
+fn web_content_security_policy_default_forbids_framing() {
+    let settings = settings_with_gg_defaults();
+    assert_eq!(
+        settings.web_content_security_policy(),
+        "frame-ancestors 'none'"
+    );
+}
+
+#[test]
+fn web_content_security_policy_can_be_set() {
+    let settings = settings_with_overrides(
+        r#"
+            [gg.web]
+            content-security-policy = "frame-ancestors https://gg.example"
+            "#,
+    );
+    assert_eq!(
+        settings.web_content_security_policy(),
+        "frame-ancestors https://gg.example"
+    );
+}
+
+#[test]
 fn recent_workspaces_default_is_empty() {
     let settings = settings_with_gg_defaults();
     assert!(settings.ui_recent_workspaces().is_empty());

@@ -21,12 +21,12 @@ use std::sync::{Arc, mpsc::channel};
 use std::thread;
 use std::time::Duration;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use axum::{
     Json, Router,
     body::Body,
     extract::{Path, State},
-    http::{Request, StatusCode},
+    http::{HeaderValue, Request, StatusCode, header},
     middleware,
     response::{
         IntoResponse, Response,
@@ -99,7 +99,13 @@ pub async fn run_web(options: super::RunOptions, web_options: WebOptions) -> Res
     let (repo_settings, _, _) = read_config(repo_path.as_deref())?;
     let client_timeout = repo_settings.web_client_timeout();
     let allowed_hosts = repo_settings.web_allowed_hosts();
-    let (app, shutdown_rx) = create_app(options, client_timeout, allowed_hosts)?;
+    let content_security_policy = repo_settings.web_content_security_policy();
+    let (app, shutdown_rx) = create_app(
+        options,
+        client_timeout,
+        allowed_hosts,
+        &content_security_policy,
+    )?;
 
     // bind to selected or random port
     let port = web_options
@@ -140,7 +146,15 @@ fn create_app(
     options: super::RunOptions,
     client_timeout: Duration,
     allowed_hosts: Vec<String>,
+    content_security_policy: &str,
 ) -> Result<(Router, oneshot::Receiver<()>)> {
+    let content_security_policy = match content_security_policy {
+        "" => None,
+        policy => {
+            Some(HeaderValue::from_str(policy).context("invalid gg.web.content-security-policy")?)
+        }
+    };
+
     let (shutdown_tx, shutdown_rx) = oneshot::channel(); // this one needs async
     let (worker_tx, worker_rx) = channel();
     let (progress_tx, _progress_rx) = broadcast::channel::<SseEvent>(16);
@@ -184,6 +198,10 @@ fn create_app(
             Arc::from(allowed_hosts),
             same_origin::check_source,
         ))
+        .layer(middleware::map_response_with_state(
+            content_security_policy,
+            set_content_security_policy,
+        ))
         .with_state(state.clone());
 
     tokio::spawn(async move {
@@ -200,6 +218,18 @@ fn create_app(
     }
 
     Ok((app, shutdown_rx))
+}
+
+async fn set_content_security_policy(
+    State(policy): State<Option<HeaderValue>>,
+    mut response: Response,
+) -> Response {
+    if let Some(policy) = policy {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_SECURITY_POLICY, policy);
+    }
+    response
 }
 
 async fn serve_index(State(state): State<AppState>) -> Result<impl IntoResponse, StatusCode> {
